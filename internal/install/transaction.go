@@ -77,7 +77,7 @@ func syncJSON(path string, value any) error {
 	return d.Sync()
 }
 
-func (o Options) transaction(db, prefix, name, version string, files []string, current map[string]any, apply func() error) error {
+func (o Options) transaction(db, prefix, name, version string, files []string, current map[string]any, apply func() error, extraPaths ...string) error {
 	dir := filepath.Join(db, "transaction")
 	if err := os.RemoveAll(dir); err != nil {
 		return err
@@ -92,6 +92,7 @@ func (o Options) transaction(db, prefix, name, version string, files []string, c
 	}
 	paths := append(append([]string{}, files...), old...)
 	paths = append(paths, filepath.Join(db, "installed", name+".json"), filepath.Join(db, "owners.json"))
+	paths = append(paths, extraPaths...)
 	sort.Strings(paths)
 	paths = unique(paths)
 	dirs := map[string]bool{}

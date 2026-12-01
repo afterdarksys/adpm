@@ -1,5 +1,16 @@
 # TODO
 
+## Distro Package Management
+- [x] Offline catalog resolution with backtracking, version ranges, providers, and conflicts
+- [x] Multi-package install plans and recoverable managed-file transactions
+- [x] Persist dependency metadata and protect dependents during lifecycle operations
+- [x] Declare build-only requirements separately from runtime requirements
+- [ ] Remote artifact fetching and authenticated repository catalogs
+- [ ] Replayable lockfiles and historical system rollback
+- [ ] Build scheduling and compiler bootstrap stages
+- [ ] Automatic ELF ABI/provider and interpreter dependency metadata
+- [ ] Cycle-aware configure phases, replacements, and distro-scale solver benchmarks
+
 ## Core Features
 - [x] Multi-platform merge tool to combine separate platform builds into single .adpm
 - [x] Dependency checks and version constraint detection for installed ADPM packages

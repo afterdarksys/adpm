@@ -5,6 +5,10 @@ ADPM - After Dark Systems Package Manager
 
 A lightweight package manager for bundling complex dependencies (especially C libraries) with Python projects.
 
+For distro bootstrapping, the Go CLI also resolves binary package dependencies from
+local catalogs and installs the selected set transactionally into a target root.
+See [dependency resolution](specs/dependency-resolution.md) for usage and current limits.
+
 The public executable is `adpm` and every operation follows `adpm <command> [options]`.
 
 ```bash
@@ -487,17 +491,16 @@ adpm merge packages/*/*.adpm --output packages/mypackage-universal.adpm
 - [ ] Delta updates (binary diffs)
 - [ ] GPG signature verification
 - [ ] Central package repository
-- [ ] Dependency resolution between packages
+- [x] Offline dependency resolution between binary packages
 - [ ] Auto-build farm for all platforms
 
 ## Philosophy
 
-ADPM doesn't try to replace pip, homebrew, or apt. It's a **distribution format** for complex projects that need to ship with C dependencies intact.
-
-Think of it as:
-- **pip** = dependency resolver
-- **ADPM** = dependency bundler
-- **Together** = happy users
+ADPM supports application bundles and binary packages for a custom Linux userland.
+Application bundles can ship their native libraries; distro packages declare shared
+runtime dependencies and install into an explicit target root. The Go CLI's offline
+resolver is the first foundation for that distro workflow. Python wheel resolution
+continues to use pip in the legacy application-bundle workflow.
 
 ## Credits
 

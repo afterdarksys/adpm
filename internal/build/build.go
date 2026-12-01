@@ -20,12 +20,14 @@ import (
 	"time"
 
 	"github.com/afterdarksys/adpm/internal/pkgarchive"
+	"github.com/afterdarksys/adpm/internal/resolve"
 	"github.com/afterdarksys/adpm/internal/sign"
 	"github.com/afterdarksys/adpm/internal/state"
 )
 
 // Options are the adpm build flags.
 type Options struct {
+	BuildDependencies, Provides, Conflicts          []string
 	Payload                                         string
 	PreinstallAlternatives, PostinstallAlternatives []string
 	Preinstall, Postinstall                         string
@@ -259,6 +261,32 @@ func Build(opts Options) (Result, error) {
 			"post_install":   []any{},
 		},
 		"provenance": provenance,
+	}
+
+	for field, values := range map[string][]string{"build_dependencies": opts.BuildDependencies, "provides": opts.Provides, "conflicts": opts.Conflicts} {
+		declarations := map[string]any{}
+		for _, value := range values {
+			name, constraint, err := ParseDependency(value)
+			if err != nil {
+				return Result{}, err
+			}
+			if field == "provides" {
+				constraint = strings.TrimPrefix(constraint, "=")
+				if !resolve.ValidVersion(constraint) {
+					return Result{}, fmt.Errorf("--provides requires NAME=VERSION")
+				}
+			}
+			declarations[name] = constraint
+		}
+		if len(declarations) > 0 {
+			meta[field] = declarations
+		}
+	}
+	if _, err := resolve.FromMetadata(meta); err != nil {
+		return Result{}, err
+	}
+	if _, err := resolve.Requirements(meta, "build_dependencies"); err != nil {
+		return Result{}, err
 	}
 	stdout, stderr := opts.Stdout, opts.Stderr
 	if stdout == nil {

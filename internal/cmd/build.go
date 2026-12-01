@@ -41,7 +41,11 @@ var buildCmd = &cobra.Command{
 		libraries, _ := cmd.Flags().GetStringSlice("libraries")
 		pythonPkgs, _ := cmd.Flags().GetStringSlice("python")
 		dependencies, _ := cmd.Flags().GetStringArray("dependency")
+		buildDependencies, _ := cmd.Flags().GetStringArray("build-dependency")
+		provides, _ := cmd.Flags().GetStringArray("provides")
+		conflicts, _ := cmd.Flags().GetStringArray("conflicts")
 		_, err = build.Build(build.Options{
+			BuildDependencies: buildDependencies, Provides: provides, Conflicts: conflicts,
 			Payload: payload, Name: name, Version: version, Output: out, Platform: platform, Compress: compress,
 			Strip: strip, Sign: sign, SBOM: sbom, Detect: detect, Relocate: relocate,
 			Record:                 !noRecord,
@@ -56,6 +60,9 @@ var buildCmd = &cobra.Command{
 
 func init() {
 	rootCmd.AddCommand(buildCmd)
+	buildCmd.Flags().StringArray("build-dependency", nil, "Build-only requirement; recorded, not installed at runtime")
+	buildCmd.Flags().StringArray("provides", nil, "Versioned capability NAME=VERSION (repeatable)")
+	buildCmd.Flags().StringArray("conflicts", nil, "Conflicting package or capability NAME@CONSTRAINT (repeatable)")
 	buildCmd.Flags().String("payload", "", "Filesystem tree to package with directory layout preserved")
 	buildCmd.Flags().StringArray("preinstall", nil, "Pre-install script (.sash preferred, .sh/.py fallback; repeatable)")
 	buildCmd.Flags().StringArray("postinstall", nil, "Post-install script (.sash preferred, .sh/.py fallback; repeatable)")

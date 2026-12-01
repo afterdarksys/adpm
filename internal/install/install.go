@@ -18,7 +18,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -195,6 +194,9 @@ func (o Options) Rollback(name string) error {
 	if err := o.validateTargetRecord(prefix, restored); err != nil {
 		return err
 	}
+	if err := checkSystemChange(db, name, restored); err != nil {
+		return err
+	}
 	files, err := stringList(restored["files"])
 	if err != nil {
 		return err
@@ -267,6 +269,9 @@ func (o Options) Uninstall(name string) error {
 	if err := o.validateTargetRecord(prefix, record); err != nil {
 		return err
 	}
+	if err := checkSystemChange(db, name, nil); err != nil {
+		return err
+	}
 	if err := removeOwnedFiles(db, name, record); err != nil {
 		return err
 	}
@@ -326,7 +331,7 @@ func (o Options) installTree(db, prefix, root, archive, action string) error {
 	if err != nil {
 		return err
 	}
-	if err := checkDependencies(db, meta); err != nil {
+	if err := checkSystemChange(db, name, meta); err != nil {
 		return err
 	}
 	platform, err := o.compatiblePlatform(meta)
@@ -379,7 +384,7 @@ func (o Options) installTree(db, prefix, root, archive, action string) error {
 	})
 }
 
-func (o Options) applyAndRecord(db, prefix, root, archive, platform string, meta map[string]any, name, version string, files []string, action string) error {
+func (o Options) applyAndRecord(db, prefix, root, archive, platform string, meta map[string]any, name, version string, files []string, action string, sourceArchive ...string) error {
 	if err := o.copyPlatformFiles(root, prefix, platform); err != nil {
 		return err
 	}
@@ -402,20 +407,28 @@ func (o Options) applyAndRecord(db, prefix, root, archive, platform string, meta
 	if sourceFormat == "" {
 		sourceFormat = "adpm"
 	}
-	absArchive, err := filepath.Abs(archive)
+	origin := archive
+	if len(sourceArchive) > 0 {
+		origin = sourceArchive[0]
+	}
+	absArchive, err := filepath.Abs(origin)
 	if err != nil {
-		absArchive = archive
+		absArchive = origin
 	}
 	record := map[string]any{
-		"name":           name,
-		"version":        version,
-		"prefix":         prefix,
-		"installed_at":   installedAt(),
-		"files":          files,
-		"archive_path":   absArchive,
-		"archive_sha256": sum,
-		"source_format":  sourceFormat,
-		"provenance":     provenance,
+		"name":               name,
+		"version":            version,
+		"prefix":             prefix,
+		"installed_at":       installedAt(),
+		"files":              files,
+		"archive_path":       absArchive,
+		"archive_sha256":     sum,
+		"source_format":      sourceFormat,
+		"provenance":         provenance,
+		"dependencies":       meta["dependencies"],
+		"provides":           meta["provides"],
+		"conflicts":          meta["conflicts"],
+		"build_dependencies": meta["build_dependencies"],
 	}
 	if _, err := state.RecordInstall(db, record, action, nil); err != nil {
 		return err
@@ -1116,144 +1129,6 @@ func stringList(value any) ([]string, error) {
 	default:
 		return nil, fmt.Errorf("file list has unexpected type %T", value)
 	}
-}
-
-var constraintPattern = regexp.MustCompile(`^(>=|<=|==|=|>|<)?\s*(.+)$`)
-var versionSplit = regexp.MustCompile(`[._+-]`)
-
-type versionPart struct {
-	kind int
-	n    int
-	text string
-}
-
-func checkDependencies(db string, meta map[string]any) error {
-	raw, _ := meta["dependencies"].(map[string]any)
-	var failed []string
-	names := make([]string, 0, len(raw))
-	for name := range raw {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		spec, ok := raw[name].(map[string]any)
-		if !ok || spec["type"] == "python" {
-			continue
-		}
-		record, err := state.ReadInstalled(db, name)
-		if err != nil {
-			return err
-		}
-		if record == nil {
-			failed = append(failed, fmt.Sprintf("missing dependency: %s", name))
-			continue
-		}
-		installed, _ := record["version"].(string)
-		constraint := "*"
-		if value, ok := spec["version"]; ok && value != nil {
-			constraint = strings.TrimSpace(fmt.Sprint(value))
-		}
-		if constraint == "" || constraint == "*" || constraint == "latest" {
-			continue
-		}
-		match := constraintPattern.FindStringSubmatch(constraint)
-		if match == nil {
-			failed = append(failed, fmt.Sprintf("version conflict: %s %s does not satisfy %s", name, installed, constraint))
-			continue
-		}
-		op, wanted := match[1], match[2]
-		if op == "" {
-			op = "="
-		}
-		if !versionSatisfies(op, installed, wanted) {
-			failed = append(failed, fmt.Sprintf("version conflict: %s %s does not satisfy %s", name, installed, constraint))
-		}
-	}
-	if len(failed) > 0 {
-		return fmt.Errorf("%s", strings.Join(failed, "; "))
-	}
-	return nil
-}
-
-func versionSatisfies(op, installed, wanted string) bool {
-	left, right := versionKey(installed), versionKey(wanted)
-	cmp := compareVersions(left, right)
-	switch op {
-	case "=", "==":
-		return cmp == 0
-	case ">":
-		return cmp > 0
-	case ">=":
-		return cmp >= 0
-	case "<":
-		return cmp < 0
-	case "<=":
-		return cmp <= 0
-	default:
-		return false
-	}
-}
-
-func compareVersions(left, right []versionPart) int {
-	n := len(left)
-	if len(right) < n {
-		n = len(right)
-	}
-	for i := 0; i < n; i++ {
-		if left[i].kind != right[i].kind {
-			if left[i].kind < right[i].kind {
-				return -1
-			}
-			return 1
-		}
-		if left[i].kind == 0 && left[i].n != right[i].n {
-			if left[i].n < right[i].n {
-				return -1
-			}
-			return 1
-		}
-		if left[i].kind == 1 && left[i].text != right[i].text {
-			if left[i].text < right[i].text {
-				return -1
-			}
-			return 1
-		}
-	}
-	if len(left) == len(right) {
-		return 0
-	}
-	if len(left) < len(right) {
-		return -1
-	}
-	return 1
-}
-
-func versionKey(value string) []versionPart {
-	var parts []versionPart
-	for _, piece := range versionSplit.Split(value, -1) {
-		if digits(piece) {
-			n, _ := strconv.Atoi(piece)
-			parts = append(parts, versionPart{kind: 0, n: n})
-			continue
-		}
-		parts = append(parts, versionPart{kind: 1, text: strings.ToLower(piece)})
-	}
-	for len(parts) > 0 && parts[len(parts)-1].kind == 0 && parts[len(parts)-1].n == 0 {
-		parts = parts[:len(parts)-1]
-	}
-	return parts
-}
-
-func digits(value string) bool {
-	if value == "" {
-		return false
-	}
-	for _, r := range value {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-	return true
 }
 
 func installedAt() string {

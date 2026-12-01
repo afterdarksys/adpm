@@ -8,9 +8,9 @@ import (
 )
 
 var installCmd = &cobra.Command{
-	Use:   "install [archive]",
+	Use:   "install [archive | package[@constraint] ...]",
 	Short: "Install, uninstall, upgrade, or roll back an ADPM package",
-	Args:  cobra.MaximumNArgs(1),
+	Args:  cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		list, _ := cmd.Flags().GetBool("list")
 		uninstall, _ := cmd.Flags().GetString("uninstall")
@@ -24,6 +24,17 @@ var installCmd = &cobra.Command{
 		chroot, _ := cmd.Flags().GetBool("chroot")
 		recover, _ := cmd.Flags().GetBool("recover")
 		opts := install.Options{Root: root, TargetPlatform: platform, Chroot: chroot, System: system, Verify: verify || verifyReq, VerifyRequired: verifyReq}
+		catalogs, _ := cmd.Flags().GetStringArray("repo")
+		plan, _ := cmd.Flags().GetBool("plan")
+		if len(catalogs) > 0 || plan {
+			if len(args) == 0 || list || uninstall != "" || upgrade != "" || rollback != "" || recover {
+				return fmt.Errorf("--repo/--plan require package requests and cannot be combined with lifecycle actions")
+			}
+			return opts.ResolveInstall(args, catalogs, plan)
+		}
+		if len(args) > 1 {
+			return fmt.Errorf("multiple package requests require --repo")
+		}
 		switch {
 		case recover:
 			return opts.Recover()
@@ -45,6 +56,8 @@ var installCmd = &cobra.Command{
 
 func init() {
 	rootCmd.AddCommand(installCmd)
+	installCmd.Flags().StringArray("repo", nil, "Local repository directory or catalog to resolve packages from (repeatable)")
+	installCmd.Flags().Bool("plan", false, "Print the resolved package set as JSON without installing")
 	installCmd.Flags().String("root", "", "Install into an existing OS root with a separate ledger")
 	installCmd.Flags().String("platform", "", "Target platform for --root (default host)")
 	installCmd.Flags().Bool("chroot", false, "Run hooks inside the target root (Linux, requires root and target runtimes)")

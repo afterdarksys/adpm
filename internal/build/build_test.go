@@ -287,3 +287,28 @@ func TestBuildRejectsInvalidHookSource(t *testing.T) {
 		}
 	}
 }
+
+func TestDistroDependencyDeclarations(t *testing.T) {
+	result, err := Build(Options{Name: "runtime", Version: "1.2", Output: t.TempDir(), Compress: "gzip", Dependencies: []string{"libc@>=1, <2"}, BuildDependencies: []string{"compiler@>=3"}, Provides: []string{"shell=1"}, Conflicts: []string{"other-shell"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Metadata["provides"].(map[string]any)["shell"] != "1" {
+		t.Fatal("missing capability")
+	}
+	if result.Metadata["build_dependencies"].(map[string]any)["compiler"] != ">=3" {
+		t.Fatal("missing build dependency")
+	}
+	if _, ok := result.Metadata["dependencies"].(map[string]any)["compiler"]; ok {
+		t.Fatal("build requirement leaked into runtime dependencies")
+	}
+	for _, options := range []Options{{Dependencies: []string{"libc@^1"}}, {Provides: []string{"shell"}}} {
+		options.Name = "invalid"
+		options.Version = "1"
+		options.Output = t.TempDir()
+		options.Compress = "gzip"
+		if _, err := Build(options); err == nil {
+			t.Fatal("accepted invalid declaration")
+		}
+	}
+}
