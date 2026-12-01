@@ -58,6 +58,19 @@ package whose native-dependency report contains unresolved libraries.
 
 ## Local Diagnostics
 
+For installed permission checks and controlled repair, use `adpm permissions`:
+
+```bash
+adpm permissions --json
+adpm permissions package-name --repair
+adpm permissions --root ./target
+```
+
+New installations record file modes, numeric ownership, and content hashes.
+Repair requires unchanged content and a trusted baseline. Unsafe archive modes
+are rejected before installation. See [permission hardening](specs/permissions.md)
+for policy, migration, directory handling, and platform limits.
+
 Run `adpm doctor` to check the host platform, configured database and prefix,
 shell PATH, readable installed/ownership ledgers, pending installation journals,
 and optional archive/hook/native-library tools. macOS checks include `otool` and

@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Strict archive permission validation and `adpm permissions [package] --json --repair`, with installed mode/ownership/content baselines, guarded repair, and history events
+- Trusted database/destination checks, hard-link-safe file replacement, and validated rollback permission metadata
 - `adpm owns [path...]` reports which installed package owns a file
 - Ed25519 package signatures (`adpm key`, `adpm sign`, `adpm verify`) checked against trusted public keys in `/etc/adpm/keys` and `~/.adpm/keys`
 - `/etc/adpm/adpm.cfg` keys for trusted Ed25519 keys, command defaults, and repository locations used by `adpm update`

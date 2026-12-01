@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/afterdarksys/adpm/internal/permissions"
 	"io"
 	"os"
 	"os/exec"
@@ -114,6 +115,9 @@ func CopyPayload(src, dst string) error {
 	defer in.Close()
 	info, err := in.Stat()
 	if err != nil {
+		return err
+	}
+	if err := permissions.Check(src, info.Mode()); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {

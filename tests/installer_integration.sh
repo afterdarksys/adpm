@@ -34,6 +34,23 @@ build_pkg lifecycle 1.0.0 /bin/echo "$WORK/v1"
 test -n "$(find "$ADPM_DB/builds/lifecycle/1.0.0" -name '*.json' -print -quit)"
 "$ADPM" install "$WORK/v1/lifecycle-1.0.0.adpm" >/dev/null
 test -x "$ADPM_PREFIX/bin/echo"
+"$ADPM" permissions lifecycle --json > "$WORK/permissions.json"
+python3 - "$WORK/permissions.json" <<'PY'
+import json, sys
+assert json.load(open(sys.argv[1])) == []
+PY
+chmod 777 "$ADPM_PREFIX/bin/echo"
+if "$ADPM" permissions lifecycle --json > "$WORK/permissions.json"; then
+    echo "permission drift did not fail audit" >&2
+    exit 1
+fi
+"$ADPM" permissions lifecycle --repair --json > "$WORK/permissions.json"
+python3 - "$WORK/permissions.json" <<'PY'
+import json, sys
+findings = json.load(open(sys.argv[1]))
+assert len(findings) == 1 and findings[0]["repaired"] is True
+PY
+"$ADPM" permissions lifecycle >/dev/null
 python3 - "$ADPM_DB/owners.json" "$ADPM_PREFIX/bin/echo" <<'PY'
 import json, sys
 assert json.load(open(sys.argv[1]))["files"][sys.argv[2]]["package"] == "lifecycle"

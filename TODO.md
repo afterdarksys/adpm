@@ -32,6 +32,12 @@
 - [x] Compression options (bzip2, gzip, xz, zstd), including modern DEB payload input
 
 ## Installer Enhancements
+
+- [x] Permission hardening: reject unsafe archive modes and destination parents
+- [x] Installed mode/ownership baselines, JSON audits, and explicit guarded file repair
+- [x] Preserve baseline and numeric ownership across upgrade/rollback and target relocation
+- [ ] Explicit exceptions for reviewed special modes and shared-writable payloads
+- [ ] Native macOS extended ACL auditing and cross-platform ACL/capability policy management
 - [x] Uninstall plus one-generation rollback snapshots for upgrades
 - [x] Upgrade existing installations
 - [x] System-wide installation option

@@ -2,6 +2,7 @@ package build
 
 import (
 	"fmt"
+	"github.com/afterdarksys/adpm/internal/permissions"
 	"os"
 	"path/filepath"
 )
@@ -20,6 +21,9 @@ func copyPayloadTree(source, dest string) error {
 		}
 		rel, err := filepath.Rel(source, path)
 		if err != nil {
+			return err
+		}
+		if err := permissions.Check(path, info.Mode()); err != nil {
 			return err
 		}
 		out := filepath.Join(dest, rel)

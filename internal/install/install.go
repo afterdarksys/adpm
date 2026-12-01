@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/afterdarksys/adpm/internal/permissions"
 	"github.com/afterdarksys/adpm/internal/pkgarchive"
 	"github.com/afterdarksys/adpm/internal/sign"
 	"github.com/afterdarksys/adpm/internal/state"
@@ -208,6 +209,17 @@ func (o Options) Rollback(name string) error {
 	if err != nil {
 		return err
 	}
+	manifestData, err := os.ReadFile(filepath.Join(snapshot, "manifest.json"))
+	if err != nil {
+		return err
+	}
+	var manifest []snapshotItem
+	if err := json.Unmarshal(manifestData, &manifest); err != nil {
+		return fmt.Errorf("rollback manifest: %w", err)
+	}
+	if err := validateRollbackPermissions(prefix, snapshot, restored, manifest); err != nil {
+		return err
+	}
 	fromVersion := ""
 	if current != nil {
 		if err := o.validateTargetRecord(prefix, current); err != nil {
@@ -217,14 +229,6 @@ func (o Options) Rollback(name string) error {
 		if err := removeOwnedFiles(db, name, current); err != nil {
 			return err
 		}
-	}
-	manifestData, err := os.ReadFile(filepath.Join(snapshot, "manifest.json"))
-	if err != nil {
-		return err
-	}
-	var manifest []snapshotItem
-	if err := json.Unmarshal(manifestData, &manifest); err != nil {
-		return fmt.Errorf("rollback manifest: %w", err)
 	}
 	for _, item := range manifest {
 		if err := restoreItem(item); err != nil {
@@ -395,6 +399,10 @@ func (o Options) applyAndRecord(db, prefix, root, archive, platform string, meta
 		return err
 	}
 
+	permissionBaseline, err := capturePermissions(prefix, files)
+	if err != nil {
+		return err
+	}
 	sum, err := fileSHA256(archive)
 	if err != nil {
 		return err
@@ -420,6 +428,7 @@ func (o Options) applyAndRecord(db, prefix, root, archive, platform string, meta
 		"version":            version,
 		"prefix":             prefix,
 		"installed_at":       installedAt(),
+		"permissions":        permissionBaseline,
 		"files":              files,
 		"archive_path":       absArchive,
 		"archive_sha256":     sum,
@@ -884,9 +893,12 @@ func removeOwnedFiles(db, name string, record map[string]any) error {
 }
 
 type snapshotItem struct {
-	Target string `json:"target"`
-	Backup string `json:"backup,omitempty"`
-	Link   string `json:"link,omitempty"`
+	Target string  `json:"target"`
+	Backup string  `json:"backup,omitempty"`
+	Link   string  `json:"link,omitempty"`
+	Mode   *uint32 `json:"mode,omitempty"`
+	UID    *uint32 `json:"uid,omitempty"`
+	GID    *uint32 `json:"gid,omitempty"`
 }
 
 func snapshotInstall(db, name string, record map[string]any) error {
@@ -912,6 +924,12 @@ func snapshotInstall(db, name string, record map[string]any) error {
 			return err
 		}
 		item := snapshotItem{Target: target}
+		mode := uint32(info.Mode())
+		uid, gid, _, err := permissions.IDs(info)
+		if err != nil {
+			return err
+		}
+		item.Mode, item.UID, item.GID = &mode, &uid, &gid
 		if info.Mode()&os.ModeSymlink != 0 {
 			link, err := os.Readlink(target)
 			if err != nil {
@@ -920,7 +938,7 @@ func snapshotInstall(db, name string, record map[string]any) error {
 			item.Link = link
 		} else if info.Mode().IsRegular() {
 			backup := filepath.Join(filesDir, strconv.Itoa(index))
-			if err := copyFile(target, backup, info.Mode().Perm()); err != nil {
+			if err := copyFile(target, backup, 0600); err != nil {
 				return err
 			}
 			item.Backup = backup
@@ -948,7 +966,13 @@ func restoreItem(item snapshotItem) error {
 		}
 	}
 	if item.Link != "" {
-		return os.Symlink(item.Link, item.Target)
+		if err := os.Symlink(item.Link, item.Target); err != nil {
+			return err
+		}
+		if item.UID != nil && item.GID != nil {
+			return os.Lchown(item.Target, int(*item.UID), int(*item.GID))
+		}
+		return nil
 	}
 	if item.Backup == "" {
 		return nil
@@ -957,7 +981,20 @@ func restoreItem(item snapshotItem) error {
 	if err != nil {
 		return err
 	}
-	return copyFile(item.Backup, item.Target, info.Mode().Perm())
+	mode := info.Mode().Perm()
+	if item.Mode != nil {
+		mode = os.FileMode(*item.Mode) & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky)
+	}
+	if err := copyFile(item.Backup, item.Target, mode); err != nil {
+		return err
+	}
+	if item.UID != nil && item.GID != nil {
+		if err := os.Chown(item.Target, int(*item.UID), int(*item.GID)); err != nil {
+			return err
+		}
+		return os.Chmod(item.Target, mode)
+	}
+	return nil
 }
 
 func writeJSON(path string, value any) error {
@@ -977,24 +1014,28 @@ func copyFile(src, dst string, mode os.FileMode) error {
 		return err
 	}
 	defer in.Close()
-	if info, err := os.Lstat(dst); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		if err := os.Remove(dst); err != nil {
-			return err
-		}
-	}
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
+	out, err := os.CreateTemp(filepath.Dir(dst), ".adpm-copy-*")
 	if err != nil {
 		return err
 	}
-	_, copyErr := io.Copy(out, in)
-	closeErr := out.Close()
-	if copyErr != nil {
-		return copyErr
+	temp := out.Name()
+	defer os.Remove(temp)
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
 	}
-	if closeErr != nil {
-		return closeErr
+	if err := out.Chmod(mode); err != nil {
+		out.Close()
+		return err
 	}
-	return os.Chmod(dst, mode)
+	if err := out.Sync(); err != nil {
+		out.Close()
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	return os.Rename(temp, dst)
 }
 
 func mapPayload(rel string) (string, error) {
@@ -1058,6 +1099,13 @@ func safeJoin(root, rel string) (string, error) {
 	if filepath.IsAbs(rel) || escapes(rel) {
 		return "", fmt.Errorf("unsafe install path %q", rel)
 	}
+	if _, err := os.Stat(root); err == nil {
+		if err := permissions.TrustedDir(root); err != nil {
+			return "", err
+		}
+	} else if !os.IsNotExist(err) {
+		return "", err
+	}
 	current := root
 	parts := strings.Split(rel, string(os.PathSeparator))
 	for i, part := range parts {
@@ -1077,6 +1125,9 @@ func safeJoin(root, rel string) (string, error) {
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
 			return "", fmt.Errorf("refusing to traverse symlink %s", current)
+		}
+		if err := permissions.TrustedDir(current); err != nil {
+			return "", err
 		}
 	}
 	if _, err := inside(root, current); err != nil {

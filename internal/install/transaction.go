@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"syscall"
 
+	"github.com/afterdarksys/adpm/internal/permissions"
 	"github.com/afterdarksys/adpm/internal/state"
 )
 
@@ -23,6 +24,9 @@ type journal struct {
 
 func lockInstall(db string) (func(), error) {
 	if err := os.MkdirAll(db, 0755); err != nil {
+		return nil, err
+	}
+	if err := permissions.TrustedTree(db); err != nil {
 		return nil, err
 	}
 	f, err := os.OpenFile(filepath.Join(db, ".install.lock"), os.O_CREATE|os.O_RDWR, 0600)
@@ -111,13 +115,24 @@ func (o Options) transaction(db, prefix, name, version string, files []string, c
 		} else if err != nil {
 			return err
 		} else if info.Mode()&os.ModeSymlink != 0 {
+			uid, gid, _, err := permissions.IDs(info)
+			if err != nil {
+				return err
+			}
+			item.UID, item.GID = &uid, &gid
 			item.Link, err = os.Readlink(path)
 			if err != nil {
 				return err
 			}
 		} else if info.Mode().IsRegular() {
+			mode := uint32(info.Mode())
+			uid, gid, _, err := permissions.IDs(info)
+			if err != nil {
+				return err
+			}
+			item.Mode, item.UID, item.GID = &mode, &uid, &gid
 			item.Backup = filepath.Join(dir, "files", strconv.Itoa(i))
-			if err := copyFile(path, item.Backup, info.Mode().Perm()); err != nil {
+			if err := copyFile(path, item.Backup, 0600); err != nil {
 				return err
 			}
 			f, err := os.Open(item.Backup)

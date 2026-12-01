@@ -8,6 +8,7 @@ import (
 	"compress/bzip2"
 	"compress/gzip"
 	"fmt"
+	"github.com/afterdarksys/adpm/internal/permissions"
 	"io"
 	"os"
 	"os/exec"
@@ -152,6 +153,14 @@ func extractTar(r io.Reader, dest string) error {
 		if err != nil {
 			return err
 		}
+		if err := permissions.CheckRaw(h.Name, uint64(h.Mode), h.Typeflag == tar.TypeSymlink); err != nil {
+			return err
+		}
+		for key := range h.PAXRecords {
+			if strings.Contains(strings.ToLower(key), "xattr") || strings.Contains(strings.ToLower(key), "acl") {
+				return fmt.Errorf("unsupported extended permissions on %s", h.Name)
+			}
+		}
 		switch h.Typeflag {
 		case tar.TypeDir:
 			err = os.MkdirAll(target, os.FileMode(h.Mode)&0777)
@@ -175,7 +184,7 @@ func extractTar(r io.Reader, dest string) error {
 				err = os.Symlink(h.Linkname, target)
 			}
 		default:
-			continue
+			return fmt.Errorf("unsupported archive file type on %s", h.Name)
 		}
 		if err != nil {
 			return fmt.Errorf("extract %s: %w", h.Name, err)
@@ -231,6 +240,12 @@ func extractODC(r io.Reader, dest string) error {
 			return err
 		}
 		kind := mode & 0170000
+		if kind != 0100000 && kind != 0040000 && kind != 0120000 {
+			return fmt.Errorf("unsupported archive file type on %s", name)
+		}
+		if err := permissions.CheckRaw(name, mode, kind == 0120000); err != nil {
+			return err
+		}
 		switch kind {
 		case 0040000:
 			err = os.MkdirAll(target, os.FileMode(mode)&0777)
@@ -310,6 +325,12 @@ func extractCPIO(r io.Reader, dest string) error {
 			return err
 		}
 		kind := mode & 0170000
+		if kind != 0100000 && kind != 0040000 && kind != 0120000 {
+			return fmt.Errorf("unsupported archive file type on %s", name)
+		}
+		if err := permissions.CheckRaw(name, mode, kind == 0120000); err != nil {
+			return err
+		}
 		switch kind {
 		case 0040000:
 			err = os.MkdirAll(target, os.FileMode(mode)&0777)
@@ -366,6 +387,9 @@ func WriteTarGz(root, output string) error {
 	gz.ModTime = time.Unix(0, 0)
 	tw := tar.NewWriter(gz)
 	err = walkSorted(root, func(path, name string, info os.FileInfo) error {
+		if err := permissions.Check(name, info.Mode()); err != nil {
+			return err
+		}
 		link := ""
 		if info.Mode()&os.ModeSymlink != 0 {
 			link, _ = os.Readlink(path)
@@ -441,6 +465,9 @@ func WriteCPIO(root, output, compression string) error {
 	defer os.Remove(raw)
 	ino := uint64(1)
 	writeEntry := func(name string, info os.FileInfo, data io.Reader, size int64) error {
+		if err := permissions.Check(name, info.Mode()); err != nil {
+			return err
+		}
 		mode := uint64(info.Mode().Perm())
 		switch {
 		case info.IsDir():
