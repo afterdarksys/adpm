@@ -20,7 +20,7 @@
 #
 #   Requires:
 #     fpm   — gem install fpm      (.deb / .rpm)
-#     bzip2 — standard Unix        (.adpm)
+#     zstd  — package default      (.adpm)
 #     cpio  — standard Unix        (.adpm)
 #     zip   — standard Unix        (Windows .zip)
 # ════════════════════════════════════════════════════════════════

@@ -202,7 +202,7 @@ var mergeCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		if err := pkgarchive.WriteCPIO(stage, output, "bzip2"); err != nil {
+		if err := pkgarchive.WriteCPIO(stage, output, "zstd"); err != nil {
 			return err
 		}
 		fmt.Printf("Merged %d packages (%s) -> %s\n", len(args), strings.Join(platforms, ", "), output)

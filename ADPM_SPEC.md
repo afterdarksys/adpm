@@ -107,10 +107,10 @@ chmod +x icloud-cli-installer
 - Self-contained installations
 - No root required (installs to ~/.local by default)
 
-**Format choice: cpio.bz2**
+**Format choice: cpio.zst**
 - Standard Unix archive format
 - Better handling of special files than tar
-- bzip2 compression (good ratio, widely available)
+- zstd compression by default; `adpm build --legacy` selects bzip2
 - Easy to script with standard tools
 
 ## Advantages Over pip

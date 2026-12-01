@@ -3,6 +3,7 @@ package build
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -16,6 +17,43 @@ func executable(t *testing.T, name string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func TestSelectCompression(t *testing.T) {
+	got, err := SelectCompression("", false, false)
+	if err != nil || got != "zstd" {
+		t.Fatalf("default = %q (%v)", got, err)
+	}
+	got, err = SelectCompression("gzip", false, false)
+	if err != nil || got != "gzip" {
+		t.Fatalf("configured = %q (%v)", got, err)
+	}
+	got, err = SelectCompression("zstd", false, true)
+	if err != nil || got != "bzip2" {
+		t.Fatalf("legacy = %q (%v)", got, err)
+	}
+	if _, err = SelectCompression("xz", true, true); err == nil {
+		t.Fatal("legacy accepted a conflicting --compress value")
+	}
+}
+
+func TestDefaultArchiveIsZstd(t *testing.T) {
+	if _, err := exec.LookPath("zstd"); err != nil {
+		t.Skip("zstd unavailable")
+	}
+	result, err := Build(Options{
+		Name: "fixture", Version: "1.0.0", Output: t.TempDir(), Platform: "linux-x86_64", Record: false,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	magic, err := os.ReadFile(result.Archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(magic) < 4 || magic[0] != 0x28 || magic[1] != 0xb5 || magic[2] != 0x2f || magic[3] != 0xfd {
+		t.Fatalf("magic = %x", magic[:4])
+	}
 }
 
 func TestCopyPayloadPreservesMode(t *testing.T) {

@@ -24,12 +24,12 @@ import (
 
 // Options are the adpm build flags.
 type Options struct {
-	Name, Version, Output, Platform, Compress string
-	Strip, Sign, SBOM, Detect, Relocate       bool
-	Record                                    bool
-	Key, SourceDir, SourceURL, SourceRef, DB  string
-	Binaries, Libraries, Python, Dependencies []string
-	Stdout, Stderr                            io.Writer
+	Name, Version, Output, Platform, Compress   string
+	Strip, Sign, SBOM, Detect, Relocate, Legacy bool
+	Record                                      bool
+	Key, SourceDir, SourceURL, SourceRef, DB    string
+	Binaries, Libraries, Python, Dependencies   []string
+	Stdout, Stderr                              io.Writer
 }
 
 // Result is the archive and the metadata embedded in it.
@@ -45,6 +45,21 @@ var lookupGit = func(dir string, args ...string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// SelectCompression chooses the CPIO wrapper. Zstandard is the default.
+// Legacy selects bzip2 unless an explicit compress value names another algorithm.
+func SelectCompression(compress string, explicit, legacy bool) (string, error) {
+	if legacy {
+		if explicit && compress != "bzip2" && compress != "bz2" {
+			return "", fmt.Errorf("--legacy uses bzip2 compression")
+		}
+		return "bzip2", nil
+	}
+	if compress == "" {
+		return "zstd", nil
+	}
+	return compress, nil
 }
 
 // ParseDependency accepts NAME, NAME@CONSTRAINT, or NAME=VERSION.
@@ -190,8 +205,10 @@ func Build(opts Options) (Result, error) {
 		platform = detected
 	}
 	compress := opts.Compress
-	if compress == "" {
+	if opts.Legacy {
 		compress = "bzip2"
+	} else if compress == "" {
+		compress = "zstd"
 	}
 	output := opts.Output
 	if output == "" {

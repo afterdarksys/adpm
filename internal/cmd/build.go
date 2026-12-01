@@ -20,6 +20,11 @@ var buildCmd = &cobra.Command{
 		platform, _ := cmd.Flags().GetString("platform")
 		strip, _ := cmd.Flags().GetBool("strip")
 		compress, _ := cmd.Flags().GetString("compress")
+		legacy, _ := cmd.Flags().GetBool("legacy")
+		compress, err := build.SelectCompression(compress, cmd.Flags().Changed("compress"), legacy)
+		if err != nil {
+			return err
+		}
 		sign, _ := cmd.Flags().GetBool("sign")
 		key, _ := cmd.Flags().GetString("key")
 		sbom, _ := cmd.Flags().GetBool("generate-sbom")
@@ -33,7 +38,7 @@ var buildCmd = &cobra.Command{
 		libraries, _ := cmd.Flags().GetStringSlice("libraries")
 		pythonPkgs, _ := cmd.Flags().GetStringSlice("python")
 		dependencies, _ := cmd.Flags().GetStringArray("dependency")
-		_, err := build.Build(build.Options{
+		_, err = build.Build(build.Options{
 			Name: name, Version: version, Output: out, Platform: platform, Compress: compress,
 			Strip: strip, Sign: sign, SBOM: sbom, Detect: detect, Relocate: relocate,
 			Record:    !noRecord,
@@ -52,7 +57,8 @@ func init() {
 	buildCmd.Flags().String("output", "dist", "Output directory")
 	buildCmd.Flags().String("platform", "", "Target platform")
 	buildCmd.Flags().Bool("strip", false, "Strip debug symbols")
-	buildCmd.Flags().String("compress", "bzip2", "Compression algorithm (bzip2, gzip, xz, zstd)")
+	buildCmd.Flags().String("compress", "zstd", "Compression algorithm (zstd, gzip, xz, bzip2)")
+	buildCmd.Flags().BoolP("legacy", "l", false, "Compress with bzip2 instead of zstd")
 	buildCmd.Flags().Bool("sign", false, "GPG sign the resulting archive")
 	buildCmd.Flags().String("key", "", "GPG key ID to use for signing")
 	buildCmd.Flags().Bool("generate-sbom", false, "Generate and embed SBOM in package metadata")

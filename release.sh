@@ -31,7 +31,7 @@
 #     fpm                     — gem install fpm
 #     gh                      — brew install gh
 #     python3                 — for adpm-build.py
-#     bzip2, cpio             — standard Unix tools
+#     zstd, bzip2, cpio       — zstd is the .adpm default; bzip2 is --legacy
 #     export GITHUB_TOKEN=ghp_...
 #     export HOMEBREW_TAP_TOKEN=ghp_...   (warn if missing, skips brew)
 # ════════════════════════════════════════════════════════════════
@@ -220,10 +220,11 @@ if [[ "$SKIP_GITHUB" == "0" ]]; then
     ok "gh: $(gh --version | head -1)"
 fi
 
-# bzip2 + cpio (for ADPM)
+# zstd is the .adpm default. bzip2 remains for adpm build --legacy.
+command -v zstd &>/dev/null || die "zstd not found"
 command -v bzip2 &>/dev/null || die "bzip2 not found"
 command -v cpio  &>/dev/null || die "cpio not found"
-ok "bzip2 + cpio: available"
+ok "zstd, bzip2, and cpio: available"
 
 # GITHUB_TOKEN
 if [[ "$SKIP_GITHUB" == "0" ]]; then

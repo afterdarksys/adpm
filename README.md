@@ -143,11 +143,11 @@ Bundle pre-compiled binaries in a platform-aware archive:
 
 ## Package Format
 
-`.adpm` files are compressed SVR4 `newc` CPIO archives (bzip2 by default;
-gzip, xz, and zstd are supported) containing:
+`.adpm` files are compressed SVR4 `newc` CPIO archives (zstd by default;
+gzip, xz, and bzip2 are supported) containing:
 
 ```
-package.adpm (cpio.bz2)
+package.adpm (cpio.zst)
 ├── META.json           # Package metadata
 ├── INSTALL.sh          # Installation logic
 ├── .ADPM_STATE.py      # Embedded lifecycle support for self-extracting use
@@ -166,7 +166,7 @@ package.adpm (cpio.bz2)
 
 - **Standard Unix format** - Available everywhere
 - **Better than tar** for special files
-- **Good compression** - bzip2 is widely available
+- **Good compression** - zstd by default; `adpm build --legacy` selects bzip2
 - **Easy scripting** - Standard tools
 
 ## Quick Start
