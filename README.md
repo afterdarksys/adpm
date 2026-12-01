@@ -73,6 +73,7 @@ adpm status                 # all currently installed packages
 adpm status package-name    # one current installation record
 adpm history                # builds, installs, upgrades, rollbacks, removals
 adpm history package-name   # history for one package
+adpm owns /path/to/file     # package that owns a file, like rpm -qf
 ```
 
 Before copying files, the installer rejects paths owned by another ADPM package.

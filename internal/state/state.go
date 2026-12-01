@@ -259,6 +259,90 @@ func readOwners(db string) (ownersDocument, error) {
 	return doc, nil
 }
 
+// Owner is the installed package that claims one path.
+type Owner struct {
+	Path    string
+	Package string
+	Version string
+}
+
+// NotOwnedError means the ledger has no package for this path.
+type NotOwnedError struct {
+	Path string
+}
+
+func (e *NotOwnedError) Error() string {
+	return fmt.Sprintf("file %s is not owned by any package", e.Path)
+}
+
+// OwnerOf reports the package that owns path. A relative path is resolved
+// from the working directory. The recorded path is tried first so a packaged
+// symlink is not replaced by its target. If that misses, the resolved target
+// is tried.
+func OwnerOf(db, path string) (Owner, error) {
+	if path == "" {
+		return Owner{}, fmt.Errorf("file path is empty")
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return Owner{}, err
+	}
+	abs = filepath.Clean(abs)
+	doc, err := readOwners(db)
+	if err != nil {
+		return Owner{}, err
+	}
+	if owner, ok, err := lookupOwner(doc, abs); ok || err != nil {
+		return owner, err
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err == nil {
+		if owner, ok, err := lookupOwner(doc, resolved); ok || err != nil {
+			return owner, err
+		}
+	}
+	return Owner{}, &NotOwnedError{Path: abs}
+}
+
+// lookupOwner resolves only parent directories: owning a symlink does not
+// imply ownership of its target, and directory aliases must preserve the leaf.
+func lookupOwner(doc ownersDocument, path string) (Owner, bool, error) {
+	if owner, ok := doc.Files[path]; ok {
+		result, err := ownerResult(path, owner)
+		return result, true, err
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return Owner{}, false, nil
+	}
+	canonical := filepath.Join(parent, filepath.Base(path))
+	var found Owner
+	var foundSet bool
+	for recorded, owner := range doc.Files {
+		recordedParent, err := filepath.EvalSymlinks(filepath.Dir(recorded))
+		if err != nil || filepath.Join(recordedParent, filepath.Base(recorded)) != canonical {
+			continue
+		}
+		match, err := ownerResult(recorded, owner)
+		if err != nil {
+			return Owner{}, false, err
+		}
+		if foundSet && found.Path != match.Path {
+			return Owner{}, false, fmt.Errorf("%s matches more than one owned file", path)
+		}
+		found = match
+		foundSet = true
+	}
+	return found, foundSet, nil
+}
+
+func ownerResult(path string, owner ownerFile) (Owner, error) {
+	if owner.Package == "" || owner.Version == "" {
+		return Owner{}, fmt.Errorf("%s has an incomplete ownership record", path)
+	}
+	return Owner{Path: path, Package: owner.Package, Version: owner.Version}, nil
+}
+
 // ReadOwners returns the file ownership map.
 func ReadOwners(db string) (map[string]any, error) {
 	doc, err := readOwners(db)

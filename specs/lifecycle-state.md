@@ -10,4 +10,5 @@
 6. State writes are atomic; history is append-only and serialized with a file lock where supported.
 7. Existing installed records without schema/provenance fields remain readable.
 8. `adpm history [package]` and `adpm status [package]` expose the ledger without requiring direct JSON inspection.
+9. `adpm owns [path...]` reports the installed package and version that own each path. A path with no owner fails the command.
 

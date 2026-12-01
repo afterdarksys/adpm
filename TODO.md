@@ -6,6 +6,7 @@
 - [ ] Delta updates using binary diffs for package updates
 - [x] GPG signature and SHA-256 verification for security
 - [x] Ed25519 package signatures with trusted keys, command defaults, and repository locations in `/etc/adpm`
+- [x] File ownership query (`adpm owns`), equivalent to `rpm -qf`
 
 ## Repository & Distribution
 - [ ] Central package repository

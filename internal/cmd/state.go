@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/afterdarksys/adpm/internal/state"
@@ -64,8 +65,32 @@ var statusCmd = &cobra.Command{
 	},
 }
 
+var ownsCmd = &cobra.Command{
+	Use:   "owns [path...]",
+	Short: "Show which installed package owns a file",
+	Args:  cobra.MinimumNArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		dbFlag, _ := cmd.Flags().GetString("db")
+		db, err := state.DatabasePath(dbFlag)
+		if err != nil {
+			return err
+		}
+		var failed []error
+		for _, path := range args {
+			owner, err := state.OwnerOf(db, path)
+			if err != nil {
+				failed = append(failed, err)
+				continue
+			}
+			fmt.Printf("%s-%s\n", owner.Package, owner.Version)
+		}
+		return errors.Join(failed...)
+	},
+}
+
 func init() {
 	historyCmd.Flags().String("db", "", "Package database (default: ADPM_DB or ~/.local/share/adpm)")
 	statusCmd.Flags().String("db", "", "Package database (default: ADPM_DB or ~/.local/share/adpm)")
-	rootCmd.AddCommand(historyCmd, statusCmd)
+	ownsCmd.Flags().String("db", "", "Package database (default: ADPM_DB or ~/.local/share/adpm)")
+	rootCmd.AddCommand(historyCmd, statusCmd, ownsCmd)
 }

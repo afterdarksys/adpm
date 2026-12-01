@@ -75,6 +75,48 @@ func TestInstallClaimsOwnershipAndRemovePreservesHistory(t *testing.T) {
 	}
 }
 
+func TestOwnerOfResolvesRecordedPathAndSymlink(t *testing.T) {
+	db := t.TempDir()
+	root := t.TempDir()
+	target := filepath.Join(root, "demo")
+	if err := os.WriteFile(target, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "alias")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RecordInstall(db, map[string]any{"name": "demo", "version": "1.2.0", "files": []string{target}}, "install", nil); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := OwnerOf(db, target)
+	if err != nil || owner.Package != "demo" || owner.Version != "1.2.0" {
+		t.Fatalf("owner = %+v (%v)", owner, err)
+	}
+	owner, err = OwnerOf(db, link)
+	if err != nil || owner.Path != target {
+		t.Fatalf("symlink owner = %+v (%v)", owner, err)
+	}
+	if _, err := RecordInstall(db, map[string]any{"name": "links", "version": "1.0.0", "files": []string{link}}, "install", nil); err != nil {
+		t.Fatal(err)
+	}
+	owner, err = OwnerOf(db, link)
+	if err != nil || owner.Package != "links" || owner.Path != link {
+		t.Fatalf("packaged symlink owner = %+v (%v)", owner, err)
+	}
+	missing := filepath.Join(root, "missing")
+	if _, err := OwnerOf(db, missing); err == nil {
+		t.Fatal("missing file was owned")
+	} else if _, ok := err.(*NotOwnedError); !ok {
+		t.Fatalf("expected not owned, got %v", err)
+	}
+	t.Chdir(root)
+	owner, err = OwnerOf(db, "demo")
+	if err != nil || owner.Path != target {
+		t.Fatalf("relative owner = %+v (%v)", owner, err)
+	}
+}
+
 func TestCrossPackageOwnershipConflictIsRejected(t *testing.T) {
 	db := t.TempDir()
 	path := "/prefix/bin/shared"
@@ -169,5 +211,47 @@ func TestRejectsBadIdentityAndChecksum(t *testing.T) {
 	}
 	if _, err := RecordBuild(db, map[string]any{"name": "demo", "version": "1", "sha256": "ab"}); err == nil {
 		t.Fatal("short checksum was accepted")
+	}
+}
+
+func TestOwnerOfPreservesSymlinkIdentityThroughDirectoryAliases(t *testing.T) {
+	db := t.TempDir()
+	root := t.TempDir()
+	real := filepath.Join(root, "real")
+	if err := os.Mkdir(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(real, "target")
+	if err := os.WriteFile(target, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(real, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(root, "alias")
+	if err := os.Symlink(real, alias); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RecordInstall(db, map[string]any{"name": "links", "version": "1", "files": []string{link}}, "install", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OwnerOf(db, target); err == nil {
+		t.Fatal("owning a symlink must not claim its unowned target")
+	}
+	if _, err := RecordInstall(db, map[string]any{"name": "target", "version": "2", "files": []string{target}}, "install", nil); err != nil {
+		t.Fatal(err)
+	}
+	query := filepath.Join(alias, "link")
+	owner, err := OwnerOf(db, query)
+	if err != nil || owner.Package != "links" {
+		t.Fatalf("aliased symlink owner = %+v (%v)", owner, err)
+	}
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	owner, err = OwnerOf(db, query)
+	if err != nil || owner.Package != "links" {
+		t.Fatalf("dangling aliased symlink owner = %+v (%v)", owner, err)
 	}
 }
