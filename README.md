@@ -56,6 +56,26 @@ requires `patchelf`. macOS discovery uses `otool -L`, including `LC_RPATH`
 resolution, and relocation uses `install_name_tool`. `adpm validate` rejects a
 package whose native-dependency report contains unresolved libraries.
 
+## Local Diagnostics
+
+Run `adpm doctor` to check the host platform, configured database and prefix,
+shell PATH, readable installed/ownership ledgers, pending installation journals,
+and optional archive/hook/native-library tools. macOS checks include `otool` and
+`install_name_tool`; Linux checks include `ldd` and `patchelf`.
+
+```bash
+adpm doctor
+adpm doctor --json
+adpm doctor --db /path/to/adpm-state
+```
+
+Diagnostics read local state without running external tools or modifying files.
+Errors produce a nonzero exit status; missing optional tools and fresh-install
+directories are warnings. Tool presence does not guarantee that the tool works.
+This checks ledger readability, not installed-file integrity or write permissions.
+Normal configuration loading applies; malformed configuration fails before checks
+run. For a custom database, recovery must use the original install settings.
+
 ## Tests
 
 Run the complete builder, conversion, archive, and installer suite with:
