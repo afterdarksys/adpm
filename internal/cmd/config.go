@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	adpmconfig "github.com/afterdarksys/adpm/internal/config"
@@ -40,6 +41,11 @@ func loadConfiguration(cmd *cobra.Command, _ []string) error {
 	setEnvironmentDefault("ADPM_DB", expandConfiguredPath(configString(effectiveConfig, "database"), home))
 	setEnvironmentDefault("ADPM_PREFIX", expandConfiguredPath(configString(effectiveConfig, "prefix"), home))
 	setEnvironmentDefault("ADPM_TRUSTED_KEYS", expandConfiguredPath(configString(effectiveConfig, "trusted_keys"), home))
+	trustDir := expandConfiguredPath(configString(effectiveConfig, "trusted_key_dir"), home)
+	if trustDir != "" && !filepath.IsAbs(trustDir) {
+		return fmt.Errorf("trusted_key_dir must be an absolute path")
+	}
+	setEnvironmentDefault("ADPM_TRUSTED_KEY_DIR", trustDir)
 	setEnvironmentDefault("ADPM_AUTO_ENABLED", configString(effectiveAuto, "enabled"))
 	if err := applyCommandDefaults(cmd, effectiveConfig); err != nil {
 		return fmt.Errorf("adpm.cfg: %w", err)

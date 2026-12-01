@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Ed25519 package signatures (`adpm key`, `adpm sign`, `adpm verify`) checked against trusted public keys in `/etc/adpm/keys` and `~/.adpm/keys`
+- `/etc/adpm/adpm.cfg` keys for trusted Ed25519 keys, command defaults, and repository locations used by `adpm update`
 - Public `adpm <command> [options]` CLI for After Dark Systems Package Manager
 - Bidirectional RPM, DEB, TGZ, BPM, ADPM, and CPIO conversion
 - `inspect`, `validate`, and multi-platform `merge` commands

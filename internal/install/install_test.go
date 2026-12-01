@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/afterdarksys/adpm/internal/pkgarchive"
+	"github.com/afterdarksys/adpm/internal/sign"
 	"github.com/afterdarksys/adpm/internal/state"
 )
 
@@ -163,6 +165,70 @@ func TestChecksumAndRequiredSignature(t *testing.T) {
 	opts.VerifyRequired = true
 	if err := opts.Install(archive); err == nil || !strings.Contains(err.Error(), "REQUIRED") {
 		t.Fatalf("missing signature was accepted: %v", err)
+	}
+}
+
+func TestEd25519SignatureRequired(t *testing.T) {
+	platform, err := Platform()
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := archiveWith(t, "signedpkg", "1.0.0", platform, "date", "now", nil)
+	key, err := sign.Generate("publisher")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	privatePath := filepath.Join(root, "release.json")
+	publicPath := filepath.Join(root, "release.pub")
+	if err := sign.WritePrivate(privatePath, key); err != nil {
+		t.Fatal(err)
+	}
+	if err := sign.WritePublic(publicPath, key); err != nil {
+		t.Fatal(err)
+	}
+	if err := sign.Sign(archive, privatePath, "", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	trust := t.TempDir()
+	if _, err := sign.InstallTrusted(publicPath, trust); err != nil {
+		t.Fatal(err)
+	}
+	opts := Options{DB: t.TempDir(), Prefix: t.TempDir(), VerifyRequired: true, TrustDirs: []string{trust}}
+	if err := opts.Install(archive); err != nil {
+		t.Fatal(err)
+	}
+
+	tampered := filepath.Join(t.TempDir(), "tampered.adpm")
+	body, err := os.ReadFile(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body[len(body)-1] ^= 0xff
+	if err := os.WriteFile(tampered, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(body)
+	sidecar := hex.EncodeToString(digest[:]) + "  " + filepath.Base(tampered) + "\n"
+	if err := os.WriteFile(tampered+".sha256", []byte(sidecar), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sig, err := os.ReadFile(archive + sign.SigSuffix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tampered+sign.SigSuffix, sig, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opts.DB = t.TempDir()
+	opts.Prefix = t.TempDir()
+	if err := opts.Install(tampered); err == nil || !strings.Contains(err.Error(), "FAILED") {
+		t.Fatalf("tampered signed archive was accepted: %v", err)
+	}
+	opts.TrustDirs = []string{t.TempDir()}
+	opts.Prefix = t.TempDir()
+	if err := opts.Install(archive); err == nil || !strings.Contains(err.Error(), "not trusted") {
+		t.Fatalf("untrusted signature was accepted: %v", err)
 	}
 }
 

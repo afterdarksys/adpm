@@ -1,10 +1,11 @@
 // Package install owns the ADPM install, upgrade, rollback, and removal flow.
 //
 // Threats: archive path escape, checksum substitution, a missing required
-// signature, and one package overwriting another's files. This package reuses
-// the safe extractor, compares checksums in constant time, and calls gpg for
-// detached signatures. It does not sandbox a package's INSTALL.sh beyond
-// running that existing hook.
+// signature, an Ed25519 signature from an untrusted key, and one package
+// overwriting another's files. This package reuses the safe extractor,
+// compares checksums in constant time, verifies Ed25519 signatures, and calls
+// gpg for detached signatures. It does not sandbox a package's INSTALL.sh
+// beyond running that existing hook.
 package install
 
 import (
@@ -25,6 +26,7 @@ import (
 	"time"
 
 	"github.com/afterdarksys/adpm/internal/pkgarchive"
+	"github.com/afterdarksys/adpm/internal/sign"
 	"github.com/afterdarksys/adpm/internal/state"
 )
 
@@ -37,6 +39,7 @@ type Options struct {
 	System         bool
 	Verify         bool
 	VerifyRequired bool
+	TrustDirs      []string
 	Stdout         io.Writer
 	Stderr         io.Writer
 }
@@ -96,7 +99,7 @@ func (o Options) Install(archive string) error {
 		return err
 	}
 	if o.Verify || o.VerifyRequired {
-		if err := verifyArchive(archive, o.VerifyRequired, o.errOut()); err != nil {
+		if err := o.verifyArchive(archive); err != nil {
 			return err
 		}
 	}
@@ -119,7 +122,7 @@ func (o Options) Upgrade(archive string) error {
 		return err
 	}
 	if o.Verify || o.VerifyRequired {
-		if err := verifyArchive(archive, o.VerifyRequired, o.errOut()); err != nil {
+		if err := o.verifyArchive(archive); err != nil {
 			return err
 		}
 	}
@@ -635,11 +638,76 @@ func runHook(root string) error {
 	return nil
 }
 
-func verifyArchive(archive string, required bool, stderr io.Writer) error {
-	if err := verifyChecksum(archive, required); err != nil {
+func (o Options) verifyArchive(archive string) error {
+	if err := verifyChecksum(archive, o.VerifyRequired); err != nil {
 		return err
 	}
-	return verifySignature(archive, required, stderr)
+	return o.verifySignature(archive)
+}
+
+func (o Options) trustDirs() ([]string, error) {
+	if o.TrustDirs != nil {
+		return o.TrustDirs, nil
+	}
+	configured := os.Getenv("ADPM_TRUSTED_KEY_DIR")
+	if o.System {
+		return sign.SystemTrustDirs(configured), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = ""
+	}
+	return sign.DefaultTrustDirs(home, configured), nil
+}
+
+func (o Options) verifySignature(archive string) error {
+	edSig := archive + sign.SigSuffix
+	gpgSig := archive + ".asc"
+	edExists, err := regularFile(edSig)
+	if err != nil {
+		return err
+	}
+	gpgExists, err := regularFile(gpgSig)
+	if err != nil {
+		return err
+	}
+	if edExists {
+		dirs, err := o.trustDirs()
+		if err != nil {
+			return err
+		}
+		result, err := sign.Verify(archive, edSig, dirs, time.Now())
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(o.errOut(), "signature ok (%s)\n", result.KeyID)
+	}
+	if gpgExists {
+		if err := verifyGPG(archive); err != nil {
+			return err
+		}
+	}
+	if o.VerifyRequired && !edExists && !gpgExists {
+		return fmt.Errorf("signature file missing (%s or %s) but verification is REQUIRED", edSig, gpgSig)
+	}
+	if !edExists && !gpgExists {
+		fmt.Fprintf(o.errOut(), "signature file missing (%s or %s); skipping verification\n", edSig, gpgSig)
+	}
+	return nil
+}
+
+func regularFile(path string) (bool, error) {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.Mode().IsRegular() {
+		return false, fmt.Errorf("%s is not a regular file", path)
+	}
+	return true, nil
 }
 
 func verifyChecksum(archive string, required bool) error {
@@ -680,18 +748,8 @@ func checksumsEqual(expectedHex, actualHex string) bool {
 	return subtle.ConstantTimeCompare(expected, actual) == 1
 }
 
-func verifySignature(archive string, required bool, stderr io.Writer) error {
+func verifyGPG(archive string) error {
 	sig := archive + ".asc"
-	if _, err := os.Stat(sig); err != nil {
-		if os.IsNotExist(err) {
-			if required {
-				return fmt.Errorf("signature file missing (%s) but verification is REQUIRED", sig)
-			}
-			fmt.Fprintf(stderr, "signature file missing (%s); skipping verification\n", sig)
-			return nil
-		}
-		return err
-	}
 	args := []string{"--verify", sig, archive}
 	if keyring := os.Getenv("ADPM_TRUSTED_KEYS"); keyring != "" {
 		info, err := os.Stat(keyring)

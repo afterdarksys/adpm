@@ -44,6 +44,6 @@ func init() {
 	installCmd.Flags().String("upgrade", "", "Upgrade package from archive")
 	installCmd.Flags().String("rollback", "", "Restore the package snapshot saved by its last upgrade")
 	installCmd.Flags().Bool("system", false, "Install system-wide (requires root)")
-	installCmd.Flags().Bool("verify", false, "Verify package checksum and GPG signature before install")
-	installCmd.Flags().Bool("verify-required", false, "Require a detached signature and checksum (fails if missing)")
+	installCmd.Flags().Bool("verify", false, "Verify package checksum and signature before install")
+	installCmd.Flags().Bool("verify-required", false, "Require an Ed25519 or GPG signature and a checksum")
 }

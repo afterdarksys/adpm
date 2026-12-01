@@ -1,8 +1,9 @@
 // Package build writes an ADPM .adpm archive from local binaries, libraries, and wheels.
 //
 // Threats: staged filename collisions that would silently mix inputs. The
-// builder does not certify that a bundled binary is benign, and it does not
-// invent a signature format: --sign asks gpg for a detached signature.
+// builder does not certify that a bundled binary is benign. --sign with a
+// key file writes an Ed25519 signature; a GPG key id still asks gpg for a
+// detached signature.
 package build
 
 import (
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/afterdarksys/adpm/internal/pkgarchive"
+	"github.com/afterdarksys/adpm/internal/sign"
 	"github.com/afterdarksys/adpm/internal/state"
 )
 
@@ -529,6 +531,9 @@ func writeHook(stage, name, version string) error {
 }
 
 func signArchive(archive, key string) error {
+	if ed25519KeyPath(key) {
+		return sign.Sign(archive, key, "", time.Time{})
+	}
 	sum, err := hashFile(archive)
 	if err != nil {
 		return err
@@ -552,6 +557,10 @@ func signArchive(archive, key string) error {
 		return fmt.Errorf("failed to sign package: %s", msg)
 	}
 	return nil
+}
+
+func ed25519KeyPath(key string) bool {
+	return strings.Contains(key, "/") || strings.Contains(key, `\`) || strings.HasSuffix(key, ".json")
 }
 
 func recordBuild(opts Options, archive string, meta, provenance map[string]any) error {

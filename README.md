@@ -90,14 +90,20 @@ automation-specific defaults. User values override system values, while
 additional higher-precedence files.
 
 ```yaml
-# ~/.adpm/adpm.cfg
+# /etc/adpm/adpm.cfg
 database: ~/.local/share/adpm
 prefix: ~/.local
+trusted_key_dir: /etc/adpm/keys
 defaults:
   build:
     compress: zstd
   install:
     verify: true
+repositories:
+  - name: local
+    path: /var/lib/adpm/repo
+  - name: upstream
+    url: https://packages.example.com/adpm
 ```
 
 ```yaml
@@ -114,6 +120,32 @@ files. When enabled, resolved automation policy and answers are passed to ADPM
 subprocesses as environment data, not executable snippets. Automation settings
 never disable package verification, dependency, platform, or ownership safety
 checks.
+
+`repositories` is where `adpm update` looks for an `index.json` catalog.
+`trusted_key_dir` adds Ed25519 public keys. `/etc/adpm/keys` and
+`~/.adpm/keys` are always part of the user trust set. `defaults` sets flag
+values for a command (`install.verify`, `sign.key`) unless the flag is passed
+on the command line.
+
+## Package signatures
+
+Creators sign the archive bytes with Ed25519. The signature is
+`<archive>.adpmsig` and covers the archive digest, the signer key, and any
+expiry. Verification succeeds only when that public key is in the trust store.
+
+```bash
+adpm key generate --out ~/.adpm/keys/release.json --comment "After Dark release"
+adpm key trust --system ~/.adpm/keys/release.pub   # writes /etc/adpm/keys
+adpm sign dist/demo-1.0.0.adpm --key ~/.adpm/keys/release.json
+adpm verify dist/demo-1.0.0.adpm
+adpm install --verify-required dist/demo-1.0.0.adpm
+adpm update
+```
+
+`adpm build --sign --key ~/.adpm/keys/release.json` signs during the build. A
+`--key` value without a path is still a GPG key id and writes `<archive>.asc`.
+`adpm key list` prints trusted key ids. Private keys stay mode `0600` and are
+not written under `/etc`.
 
 ## The Problem
 

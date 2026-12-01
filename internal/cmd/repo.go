@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/afterdarksys/adpm/internal/pkgarchive"
+	"github.com/afterdarksys/adpm/internal/sign"
 	"github.com/spf13/cobra"
 )
 
@@ -208,10 +209,12 @@ func processPackage(archivePath string) *PackageEntry {
 		entry.Architecture = arch
 	}
 
-	// Check if there is a detached signature file alongside it
-	sigPath := archivePath + ".asc"
-	if _, err := os.Stat(sigPath); err == nil {
-		entry.Signature = filepath.Base(sigPath)
+	for _, suffix := range []string{sign.SigSuffix, ".asc"} {
+		sigPath := archivePath + suffix
+		if _, err := os.Stat(sigPath); err == nil {
+			entry.Signature = filepath.Base(sigPath)
+			break
+		}
 	}
 
 	// Example hook for extracting timestamps if they exist in metadata

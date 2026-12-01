@@ -47,6 +47,34 @@ func TestLoadSkipsMissingFilesAndRejectsNonMapping(t *testing.T) {
 	}
 }
 
+func TestRepositoriesRejectsInsecureAndRelativeSources(t *testing.T) {
+	doc := map[string]interface{}{
+		"repositories": []interface{}{
+			map[string]interface{}{"name": "local", "path": "/var/lib/adpm/repo"},
+			map[string]interface{}{"name": "upstream", "url": "https://packages.example.com/adpm"},
+		},
+	}
+	repos, err := Repositories(doc)
+	if err != nil || len(repos) != 2 || repos[1].URL != "https://packages.example.com/adpm" {
+		t.Fatalf("repos = %#v (%v)", repos, err)
+	}
+	insecure := map[string]interface{}{
+		"repositories": []interface{}{map[string]interface{}{"name": "bad", "url": "http://packages.example.com"}},
+	}
+	if _, err := Repositories(insecure); err == nil {
+		t.Fatal("http repository was accepted")
+	}
+	relative := map[string]interface{}{
+		"repositories": []interface{}{map[string]interface{}{"name": "bad", "path": "repo"}},
+	}
+	if _, err := Repositories(relative); err == nil {
+		t.Fatal("relative repository path was accepted")
+	}
+	if _, err := Repositories(map[string]interface{}{"repositories": "nope"}); err == nil {
+		t.Fatal("repository scalar was accepted")
+	}
+}
+
 func TestCandidatePathsUseSystemThenUserThenOverrides(t *testing.T) {
 	home := t.TempDir()
 	paths := CandidatePaths("adpm.cfg", home, "/environment.cfg", "/explicit.cfg")

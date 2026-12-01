@@ -142,6 +142,6 @@ Both result in working `icloud` command, but ADPM handles the C library hell.
 
 - **Dependency resolution:** Multiple .adpm packages with shared deps
 - **Delta updates:** Binary diffs for package updates
-- **Signature verification:** GPG signing for security
+- **Signature verification:** Ed25519 signatures are verified against trusted keys in `/etc/adpm/keys` (see `specs/signatures.md`). GPG `.asc` signatures remain accepted.
 - **Repository support:** Central package registry
 - **Build farm:** Auto-compile for all platforms

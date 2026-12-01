@@ -6,8 +6,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/afterdarksys/adpm/internal/pkgarchive"
+	"github.com/afterdarksys/adpm/internal/sign"
 )
 
 func executable(t *testing.T, name string) string {
@@ -53,6 +55,36 @@ func TestDefaultArchiveIsZstd(t *testing.T) {
 	}
 	if len(magic) < 4 || magic[0] != 0x28 || magic[1] != 0xb5 || magic[2] != 0x2f || magic[3] != 0xfd {
 		t.Fatalf("magic = %x", magic[:4])
+	}
+}
+
+func TestBuildSignsWithEd25519Key(t *testing.T) {
+	key, err := sign.Generate("build")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	privatePath := filepath.Join(root, "release.json")
+	publicPath := filepath.Join(root, "release.pub")
+	if err := sign.WritePrivate(privatePath, key); err != nil {
+		t.Fatal(err)
+	}
+	if err := sign.WritePublic(publicPath, key); err != nil {
+		t.Fatal(err)
+	}
+	result, err := Build(Options{
+		Name: "signed", Version: "1.0.0", Output: t.TempDir(), Platform: "linux-x86_64",
+		Compress: "gzip", Record: false, Sign: true, Key: privatePath,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	trust := t.TempDir()
+	if _, err := sign.InstallTrusted(publicPath, trust); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sign.Verify(result.Archive, "", []string{trust}, time.Now()); err != nil {
+		t.Fatal(err)
 	}
 }
 
