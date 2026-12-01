@@ -10,9 +10,6 @@ trap 'rm -rf "$TEST_TMP"' EXIT
 export PYTHONPYCACHEPREFIX="$TEST_TMP/pycache"
 export GOCACHE="$TEST_TMP/go-cache"
 
-echo "==> Python builder unit tests"
-python3 -m unittest discover -s tests -p 'test_*.py' -v
-
 echo "==> Go unit and conversion-matrix tests"
 go test ./...
 

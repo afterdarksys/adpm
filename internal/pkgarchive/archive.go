@@ -430,7 +430,8 @@ func walkSorted(root string, fn func(path, name string, info os.FileInfo) error)
 	return nil
 }
 
-// WriteCPIO writes an SVR4 newc CPIO archive, optionally compressed with gzip or bzip2.
+// WriteCPIO writes an SVR4 newc CPIO archive. Compression is gzip in process,
+// or bzip2, xz, and zstd through the same external tools the reader uses.
 func WriteCPIO(root, output, compression string) error {
 	tmp, err := os.CreateTemp(filepath.Dir(output), ".adpm-*.cpio")
 	if err != nil {
@@ -522,21 +523,33 @@ func WriteCPIO(root, output, compression string) error {
 		}
 		return err
 	case "bzip2", "bz2":
-		out, err := os.Create(output)
-		if err != nil {
-			return err
-		}
-		cmd := exec.Command("bzip2", "-9", "-c", raw)
-		cmd.Stdout = out
-		cmd.Stderr = os.Stderr
-		err = cmd.Run()
-		if e := out.Close(); err == nil {
-			err = e
-		}
-		return err
+		return compressExternal(raw, output, "bzip2", "-9", "-c")
+	case "xz":
+		return compressExternal(raw, output, "xz", "-9", "-c")
+	case "zstd", "zst":
+		return compressExternal(raw, output, "zstd", "-19", "-q", "-c")
 	default:
 		return fmt.Errorf("unsupported cpio compression %q", compression)
 	}
+}
+
+func compressExternal(raw, output string, argv ...string) error {
+	out, err := os.Create(output)
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(argv[0], append(argv[1:], raw)...)
+	cmd.Stdout = out
+	cmd.Stderr = os.Stderr
+	err = cmd.Run()
+	if e := out.Close(); err == nil {
+		err = e
+	}
+	if err != nil {
+		os.Remove(output)
+		return fmt.Errorf("%s: %w", argv[0], err)
+	}
+	return nil
 }
 
 func copyFile(src, dst string) error {

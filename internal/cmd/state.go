@@ -1,43 +1,19 @@
 package cmd
 
 import (
+	"encoding/json"
 	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
 
+	"github.com/afterdarksys/adpm/internal/state"
 	"github.com/spf13/cobra"
 )
 
-func stateDB(flagValue string) (string, error) {
-	if flagValue != "" {
-		return flagValue, nil
-	}
-	if value := os.Getenv("ADPM_DB"); value != "" {
-		return value, nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("resolve ADPM database: %w", err)
-	}
-	return filepath.Join(home, ".local", "share", "adpm"), nil
-}
-
-func runStateQuery(command, db string, args []string) error {
-	tool, err := supportPath("installer/adpm_state.py")
+func printStateJSON(value any) error {
+	encoded, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
 		return err
 	}
-	stateArgs := []string{tool, command, "--db", db}
-	if len(args) == 1 {
-		stateArgs = append(stateArgs, "--package", args[0])
-	}
-	process := exec.Command("python3", stateArgs...)
-	process.Stdout = os.Stdout
-	process.Stderr = os.Stderr
-	if err := process.Run(); err != nil {
-		return fmt.Errorf("%s query failed: %w", command, err)
-	}
+	fmt.Println(string(encoded))
 	return nil
 }
 
@@ -47,11 +23,19 @@ var historyCmd = &cobra.Command{
 	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		dbFlag, _ := cmd.Flags().GetString("db")
-		db, err := stateDB(dbFlag)
+		db, err := state.DatabasePath(dbFlag)
 		if err != nil {
 			return err
 		}
-		return runStateQuery("history", db, args)
+		pkg := ""
+		if len(args) == 1 {
+			pkg = args[0]
+		}
+		events, err := state.ReadHistory(db, pkg)
+		if err != nil {
+			return err
+		}
+		return printStateJSON(events)
 	},
 }
 
@@ -61,11 +45,22 @@ var statusCmd = &cobra.Command{
 	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		dbFlag, _ := cmd.Flags().GetString("db")
-		db, err := stateDB(dbFlag)
+		db, err := state.DatabasePath(dbFlag)
 		if err != nil {
 			return err
 		}
-		return runStateQuery("status", db, args)
+		if len(args) == 1 {
+			record, err := state.ReadInstalled(db, args[0])
+			if err != nil {
+				return err
+			}
+			return printStateJSON(record)
+		}
+		records, err := state.ListInstalled(db)
+		if err != nil {
+			return err
+		}
+		return printStateJSON(records)
 	},
 }
 

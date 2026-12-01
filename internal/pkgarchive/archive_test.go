@@ -62,6 +62,21 @@ func TestBzip2CPIORoundTrip(t *testing.T) {
 	checkRoundTrip(t, archive)
 }
 
+func TestExternalCPIORoundTrip(t *testing.T) {
+	for _, compression := range []string{"xz", "zstd"} {
+		t.Run(compression, func(t *testing.T) {
+			if _, err := exec.LookPath(compression); err != nil {
+				t.Skip(compression + " unavailable")
+			}
+			archive := filepath.Join(t.TempDir(), "package.adpm")
+			if err := WriteCPIO(fixture(t), archive, compression); err != nil {
+				t.Fatal(err)
+			}
+			checkRoundTrip(t, archive)
+		})
+	}
+}
+
 func TestTarGzRoundTrip(t *testing.T) {
 	archive := filepath.Join(t.TempDir(), "package.tgz")
 	if err := WriteTarGz(fixture(t), archive); err != nil {
