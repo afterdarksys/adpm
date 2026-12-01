@@ -33,15 +33,19 @@ var buildCmd = &cobra.Command{
 		sourceDir, _ := cmd.Flags().GetString("source-dir")
 		sourceURL, _ := cmd.Flags().GetString("source-url")
 		sourceRef, _ := cmd.Flags().GetString("source-ref")
+		payload, _ := cmd.Flags().GetString("payload")
+		preinstall, _ := cmd.Flags().GetStringArray("preinstall")
+		postinstall, _ := cmd.Flags().GetStringArray("postinstall")
 		noRecord, _ := cmd.Flags().GetBool("no-record-build")
 		binaries, _ := cmd.Flags().GetStringSlice("binaries")
 		libraries, _ := cmd.Flags().GetStringSlice("libraries")
 		pythonPkgs, _ := cmd.Flags().GetStringSlice("python")
 		dependencies, _ := cmd.Flags().GetStringArray("dependency")
 		_, err = build.Build(build.Options{
-			Name: name, Version: version, Output: out, Platform: platform, Compress: compress,
+			Payload: payload, Name: name, Version: version, Output: out, Platform: platform, Compress: compress,
 			Strip: strip, Sign: sign, SBOM: sbom, Detect: detect, Relocate: relocate,
-			Record:    !noRecord,
+			Record:                 !noRecord,
+			PreinstallAlternatives: preinstall, PostinstallAlternatives: postinstall,
 			Key:       key,
 			SourceDir: sourceDir, SourceURL: sourceURL, SourceRef: sourceRef,
 			Binaries: binaries, Libraries: libraries, Python: pythonPkgs, Dependencies: dependencies,
@@ -52,6 +56,9 @@ var buildCmd = &cobra.Command{
 
 func init() {
 	rootCmd.AddCommand(buildCmd)
+	buildCmd.Flags().String("payload", "", "Filesystem tree to package with directory layout preserved")
+	buildCmd.Flags().StringArray("preinstall", nil, "Pre-install script (.sash preferred, .sh/.py fallback; repeatable)")
+	buildCmd.Flags().StringArray("postinstall", nil, "Post-install script (.sash preferred, .sh/.py fallback; repeatable)")
 	buildCmd.Flags().String("name", "", "Package name")
 	buildCmd.Flags().String("version", "", "Package version")
 	buildCmd.Flags().String("output", "dist", "Output directory")

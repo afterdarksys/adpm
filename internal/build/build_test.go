@@ -278,3 +278,12 @@ func contains(value, part string) bool {
 	}
 	return false
 }
+
+func TestBuildRejectsInvalidHookSource(t *testing.T) {
+	for _, source := range []string{t.TempDir(), filepath.Join(t.TempDir(), "missing")} {
+		_, err := Build(Options{Name: "bad-hook", Version: "1", Output: t.TempDir(), Compress: "gzip", Preinstall: source})
+		if err == nil {
+			t.Fatalf("accepted invalid hook source %s", source)
+		}
+	}
+}

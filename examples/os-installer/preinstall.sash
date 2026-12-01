@@ -1,0 +1,3 @@
+set -e
+let root = (getenv ADPM_ROOT)
+fs exists $root

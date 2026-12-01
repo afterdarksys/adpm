@@ -19,8 +19,14 @@ var installCmd = &cobra.Command{
 		system, _ := cmd.Flags().GetBool("system")
 		verify, _ := cmd.Flags().GetBool("verify")
 		verifyReq, _ := cmd.Flags().GetBool("verify-required")
-		opts := install.Options{System: system, Verify: verify || verifyReq, VerifyRequired: verifyReq}
+		root, _ := cmd.Flags().GetString("root")
+		platform, _ := cmd.Flags().GetString("platform")
+		chroot, _ := cmd.Flags().GetBool("chroot")
+		recover, _ := cmd.Flags().GetBool("recover")
+		opts := install.Options{Root: root, TargetPlatform: platform, Chroot: chroot, System: system, Verify: verify || verifyReq, VerifyRequired: verifyReq}
 		switch {
+		case recover:
+			return opts.Recover()
 		case list:
 			return opts.List()
 		case uninstall != "":
@@ -39,6 +45,10 @@ var installCmd = &cobra.Command{
 
 func init() {
 	rootCmd.AddCommand(installCmd)
+	installCmd.Flags().String("root", "", "Install into an existing OS root with a separate ledger")
+	installCmd.Flags().String("platform", "", "Target platform for --root (default host)")
+	installCmd.Flags().Bool("chroot", false, "Run hooks inside the target root (Linux, requires root and target runtimes)")
+	installCmd.Flags().Bool("recover", false, "Restore an interrupted installation from its journal")
 	installCmd.Flags().Bool("list", false, "List installed packages")
 	installCmd.Flags().String("uninstall", "", "Uninstall package by name")
 	installCmd.Flags().String("upgrade", "", "Upgrade package from archive")

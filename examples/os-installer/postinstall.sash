@@ -1,0 +1,8 @@
+set -e
+let root = (getenv ADPM_ROOT)
+fs mkdir "$root/etc/base-system" 0755
+if fs exists "$root/etc/base-system/settings.conf" {
+    echo "Keeping existing settings"
+} else {
+    fs write "$root/etc/base-system/settings.conf" "enabled=true\n" 0644
+}

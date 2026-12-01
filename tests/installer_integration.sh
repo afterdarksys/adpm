@@ -121,4 +121,27 @@ for action in ("build", "install", "upgrade", "rollback", "remove"):
 assert any(event["package"] == "verified" and event["action"] == "remove" for event in events)
 PY
 test ! -e "$ADPM_DB/installed/lifecycle.json"
+
+# Custom build hooks execute through the public CLI with the effective prefix.
+cat > "$WORK/preinstall.sh" <<'HOOK'
+set -eu
+[ "$ADPM_HOOK" = preinstall ]
+[ ! -e "$ADPM_PREFIX/bin/echo" ]
+printf 'pre:%s\n' "$ADPM_ACTION" >> "$ADPM_PREFIX/hook-order"
+HOOK
+cat > "$WORK/postinstall.sh" <<'HOOK'
+set -eu
+[ "$ADPM_HOOK" = postinstall ]
+[ -x "$ADPM_PREFIX/bin/echo" ]
+printf 'post:%s\n' "$ADPM_ACTION" >> "$ADPM_PREFIX/hook-order"
+HOOK
+mkdir -p "$WORK/hooks-prefix"
+"$ADPM" build --name hook-cli --version 1.0.0 --binaries /bin/echo \
+    --preinstall "$WORK/preinstall.sh" --postinstall "$WORK/postinstall.sh" \
+    --output "$WORK/hooks" >/dev/null
+ADPM_PREFIX="$WORK/hooks-prefix" "$ADPM" install "$WORK/hooks/hook-cli-1.0.0.adpm" >/dev/null
+python3 - "$WORK/hooks-prefix/hook-order" <<'PY'
+import sys
+assert open(sys.argv[1]).read() == "pre:install\npost:install\n"
+PY
 echo "installer integration tests passed"

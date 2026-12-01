@@ -4,8 +4,8 @@
 // signature, an Ed25519 signature from an untrusted key, and one package
 // overwriting another's files. This package reuses the safe extractor,
 // compares checksums in constant time, verifies Ed25519 signatures, and calls
-// gpg for detached signatures. It does not sandbox a package's INSTALL.sh
-// beyond running that existing hook.
+// gpg for detached signatures. Package lifecycle scripts execute with the installer's privileges;
+// their side effects are not sandboxed or rolled back.
 package install
 
 import (
@@ -34,6 +34,9 @@ import (
 // ADPM_DB, ADPM_PREFIX, configuration already exported into those variables,
 // then the user defaults.
 type Options struct {
+	Root           string
+	TargetPlatform string
+	Chroot         bool
 	DB             string
 	Prefix         string
 	System         bool
@@ -59,6 +62,25 @@ func (o Options) errOut() io.Writer {
 }
 
 func (o Options) paths() (db, prefix string, err error) {
+	db, prefix, err = o.rawPaths()
+	if err != nil {
+		return
+	}
+	db, err = filepath.Abs(db)
+	if err != nil {
+		return
+	}
+	prefix, err = filepath.Abs(prefix)
+	return
+}
+
+func (o Options) rawPaths() (db, prefix string, err error) {
+	if o.Root != "" {
+		return o.rootPaths()
+	}
+	if o.Chroot || o.TargetPlatform != "" {
+		return "", "", fmt.Errorf("--chroot and --platform require --root")
+	}
 	if o.System {
 		if os.Geteuid() != 0 {
 			return "", "", fmt.Errorf("--system requires root privileges")
@@ -103,7 +125,7 @@ func (o Options) Install(archive string) error {
 			return err
 		}
 	}
-	root, err := os.MkdirTemp("", "adpm-install-")
+	root, err := o.makeStage(db)
 	if err != nil {
 		return err
 	}
@@ -126,7 +148,7 @@ func (o Options) Upgrade(archive string) error {
 			return err
 		}
 	}
-	root, err := os.MkdirTemp("", "adpm-upgrade-")
+	root, err := o.makeStage(db)
 	if err != nil {
 		return err
 	}
@@ -134,53 +156,24 @@ func (o Options) Upgrade(archive string) error {
 	if err := pkgarchive.ExtractAuto(archive, root); err != nil {
 		return err
 	}
-	meta, err := readMeta(root)
-	if err != nil {
-		return err
-	}
-	name, version, err := packageIdentity(meta)
-	if err != nil {
-		return err
-	}
-	if err := checkDependencies(db, meta); err != nil {
-		return err
-	}
-	platform, err := compatiblePlatform(meta)
-	if err != nil {
-		return err
-	}
-	files, err := planFiles(root, prefix, platform)
-	if err != nil {
-		return err
-	}
-	if err := state.CheckOwnership(db, name, files); err != nil {
-		return err
-	}
-	current, err := state.ReadInstalled(db, name)
-	if err != nil {
-		return err
-	}
-	action := "install"
-	if current != nil {
-		if err := snapshotInstall(db, name, current); err != nil {
-			return err
-		}
-		if err := removeOwnedFiles(db, name, current); err != nil {
-			return err
-		}
-		if _, err := state.RecordRemove(db, name, nil); err != nil {
-			return err
-		}
-		action = "upgrade"
-		fmt.Fprintf(o.out(), "upgrading %s to %s\n", name, version)
-	}
-	return o.applyAndRecord(db, prefix, root, archive, platform, meta, name, version, files, action)
+	return o.installTree(db, prefix, root, archive, "upgrade")
 }
 
 // Rollback restores the snapshot taken by the last upgrade.
 func (o Options) Rollback(name string) error {
-	db, _, err := o.paths()
+	db, prefix, err := o.paths()
 	if err != nil {
+		return err
+	}
+	unlock, err := lockInstall(db)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := o.prepareTarget(db, prefix); err != nil {
+		return err
+	}
+	if err := checkPending(db); err != nil {
 		return err
 	}
 	if _, err := state.EnsureIdentity(name, "package"); err != nil {
@@ -199,6 +192,9 @@ func (o Options) Rollback(name string) error {
 	if err := json.Unmarshal(data, &restored); err != nil {
 		return fmt.Errorf("rollback record: %w", err)
 	}
+	if err := o.validateTargetRecord(prefix, restored); err != nil {
+		return err
+	}
 	files, err := stringList(restored["files"])
 	if err != nil {
 		return err
@@ -212,6 +208,9 @@ func (o Options) Rollback(name string) error {
 	}
 	fromVersion := ""
 	if current != nil {
+		if err := o.validateTargetRecord(prefix, current); err != nil {
+			return err
+		}
 		fromVersion, _ = current["version"].(string)
 		if err := removeOwnedFiles(db, name, current); err != nil {
 			return err
@@ -243,8 +242,19 @@ func (o Options) Rollback(name string) error {
 
 // Uninstall deletes files still owned by the package and appends remove.
 func (o Options) Uninstall(name string) error {
-	db, _, err := o.paths()
+	db, prefix, err := o.paths()
 	if err != nil {
+		return err
+	}
+	unlock, err := lockInstall(db)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := o.prepareTarget(db, prefix); err != nil {
+		return err
+	}
+	if err := checkPending(db); err != nil {
 		return err
 	}
 	record, err := state.ReadInstalled(db, name)
@@ -253,6 +263,9 @@ func (o Options) Uninstall(name string) error {
 	}
 	if record == nil {
 		return fmt.Errorf("package is not installed: %s", name)
+	}
+	if err := o.validateTargetRecord(prefix, record); err != nil {
+		return err
 	}
 	if err := removeOwnedFiles(db, name, record); err != nil {
 		return err
@@ -266,8 +279,16 @@ func (o Options) Uninstall(name string) error {
 
 // List prints the current install ledger.
 func (o Options) List() error {
-	db, _, err := o.paths()
+	db, prefix, err := o.paths()
 	if err != nil {
+		return err
+	}
+	unlock, err := lockInstall(db)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := o.prepareTarget(db, prefix); err != nil {
 		return err
 	}
 	records, err := state.ListInstalled(db)
@@ -286,6 +307,17 @@ func (o Options) List() error {
 }
 
 func (o Options) installTree(db, prefix, root, archive, action string) error {
+	unlock, err := lockInstall(db)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := o.prepareTarget(db, prefix); err != nil {
+		return err
+	}
+	if err := checkPending(db); err != nil {
+		return err
+	}
 	meta, err := readMeta(root)
 	if err != nil {
 		return err
@@ -297,31 +329,67 @@ func (o Options) installTree(db, prefix, root, archive, action string) error {
 	if err := checkDependencies(db, meta); err != nil {
 		return err
 	}
-	platform, err := compatiblePlatform(meta)
+	platform, err := o.compatiblePlatform(meta)
 	if err != nil {
 		return err
 	}
-	files, err := planFiles(root, prefix, platform)
+	files, err := o.planFiles(root, prefix, platform)
 	if err != nil {
 		return err
 	}
 	if err := state.CheckOwnership(db, name, files); err != nil {
 		return err
 	}
-	fmt.Fprintf(o.out(), "installing %s %s for %s into %s\n", name, version, platform, prefix)
-	return o.applyAndRecord(db, prefix, root, archive, platform, meta, name, version, files, action)
+	current, err := state.ReadInstalled(db, name)
+	if err != nil {
+		return err
+	}
+	if current == nil {
+		action = "install"
+	}
+	if err := o.validateTargetRecord(prefix, current); err != nil {
+		return err
+	}
+	if o.Root != "" {
+		wheels, err := filepath.Glob(filepath.Join(root, "python", "*.whl"))
+		if err != nil {
+			return err
+		}
+		if len(wheels) > 0 {
+			return fmt.Errorf("root installs require Python files staged in payload; wheel installation is not target-root safe")
+		}
+	}
+	if err := o.validateHooks(root); err != nil {
+		return err
+	}
+	return o.transaction(db, prefix, name, version, files, current, func() error {
+		if err := o.runHook(root, "PREINSTALL.sh", db, prefix, platform, name, version, action); err != nil {
+			return err
+		}
+		if current != nil && action == "upgrade" {
+			if err := snapshotInstall(db, name, current); err != nil {
+				return err
+			}
+			if err := removeOwnedFiles(db, name, current); err != nil {
+				return err
+			}
+		}
+		fmt.Fprintf(o.out(), "installing %s %s for %s into %s\n", name, version, platform, prefix)
+		return o.applyAndRecord(db, prefix, root, archive, platform, meta, name, version, files, action)
+	})
 }
 
 func (o Options) applyAndRecord(db, prefix, root, archive, platform string, meta map[string]any, name, version string, files []string, action string) error {
-	if err := copyPlatformFiles(root, prefix, platform); err != nil {
+	if err := o.copyPlatformFiles(root, prefix, platform); err != nil {
 		return err
 	}
 	if err := installWheels(root); err != nil {
 		return err
 	}
-	if err := runHook(root); err != nil {
+	if err := o.runHook(root, "POSTINSTALL.sh", db, prefix, platform, name, version, action); err != nil {
 		return err
 	}
+
 	sum, err := fileSHA256(archive)
 	if err != nil {
 		return err
@@ -381,8 +449,11 @@ func packageIdentity(meta map[string]any) (string, string, error) {
 	return name, version, nil
 }
 
-func compatiblePlatform(meta map[string]any) (string, error) {
+func (o Options) compatiblePlatform(meta map[string]any) (string, error) {
 	platform, err := Platform()
+	if o.TargetPlatform != "" {
+		platform, err = o.TargetPlatform, nil
+	}
 	if err != nil {
 		return "", err
 	}
@@ -403,7 +474,7 @@ func compatiblePlatform(meta map[string]any) (string, error) {
 	return "", fmt.Errorf("package supports %s, not %s", strings.Join(supported, ", "), platform)
 }
 
-func planFiles(root, prefix, platform string) ([]string, error) {
+func (o Options) planFiles(root, prefix, platform string) ([]string, error) {
 	var files []string
 	for _, kind := range []string{"bin", "lib"} {
 		dir := filepath.Join(root, kind, platform)
@@ -454,7 +525,7 @@ func planFiles(root, prefix, platform string) ([]string, error) {
 				return err
 			}
 		}
-		mapped, err := mapPayload(rel)
+		mapped, err := o.mapPayload(rel)
 		if err != nil {
 			return err
 		}
@@ -472,7 +543,7 @@ func planFiles(root, prefix, platform string) ([]string, error) {
 	return unique(files), nil
 }
 
-func copyPlatformFiles(root, prefix, platform string) error {
+func (o Options) copyPlatformFiles(root, prefix, platform string) error {
 	for _, kind := range []string{"bin", "lib"} {
 		dir := filepath.Join(root, kind, platform)
 		entries, err := os.ReadDir(dir)
@@ -534,12 +605,12 @@ func copyPlatformFiles(root, prefix, platform string) error {
 			return err
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return installPayloadLink(payload, prefix, path)
+			return o.installPayloadLink(payload, prefix, path)
 		}
 		if !info.Mode().IsRegular() {
 			return nil
 		}
-		mapped, err := mapPayload(rel)
+		mapped, err := o.mapPayload(rel)
 		if err != nil {
 			return err
 		}
@@ -551,7 +622,7 @@ func copyPlatformFiles(root, prefix, platform string) error {
 	})
 }
 
-func installPayloadLink(payload, prefix, path string) error {
+func (o Options) installPayloadLink(payload, prefix, path string) error {
 	resolved, err := resolveInside(payload, path)
 	if err != nil {
 		return err
@@ -564,11 +635,11 @@ func installPayloadLink(payload, prefix, path string) error {
 	if err != nil {
 		return err
 	}
-	mappedTarget, err := mapPayload(targetRel)
+	mappedTarget, err := o.mapPayload(targetRel)
 	if err != nil {
 		return err
 	}
-	mappedSelf, err := mapPayload(selfRel)
+	mappedSelf, err := o.mapPayload(selfRel)
 	if err != nil {
 		return err
 	}
@@ -616,24 +687,6 @@ func installWheels(root string) error {
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("wheel install failed: %w", err)
-	}
-	return nil
-}
-
-func runHook(root string) error {
-	hook := filepath.Join(root, "INSTALL.sh")
-	if _, err := os.Stat(hook); err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-	cmd := exec.Command("bash", "INSTALL.sh")
-	cmd.Dir = root
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("package install hook failed: %w", err)
 	}
 	return nil
 }
@@ -911,6 +964,11 @@ func copyFile(src, dst string, mode os.FileMode) error {
 		return err
 	}
 	defer in.Close()
+	if info, err := os.Lstat(dst); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		if err := os.Remove(dst); err != nil {
+			return err
+		}
+	}
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
 	if err != nil {
 		return err

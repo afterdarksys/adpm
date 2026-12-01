@@ -80,6 +80,112 @@ Uninstall only removes paths still owned by that package. Existing 0.3.0
 installed records remain readable and gain ownership state on their next
 install or upgrade.
 
+## OS Roots, Install Hooks, and Recovery
+
+Build a filesystem tree with its original directory layout, and package multiple
+implementations of each hook:
+
+```bash
+adpm build --name base-system --version 1.0.0 --payload ./rootfs \
+  --preinstall ./examples/os-installer/preinstall.sash \
+  --postinstall ./examples/os-installer/postinstall.sash \
+  --postinstall ./examples/os-installer/postinstall.sh \
+  --postinstall ./examples/os-installer/postinstall.py
+
+mkdir -p ./target
+adpm install --root ./target dist/base-system-1.0.0.adpm
+adpm install --root ./target --upgrade dist/base-system-2.0.0.adpm
+adpm install --root ./target --rollback base-system
+adpm install --root ./target --list
+```
+
+`--root` preserves payload paths (`usr/bin`, `etc`, and so on) and uses
+`ROOT/var/lib/adpm` for the ledger, ignoring host `ADPM_DB`/`ADPM_PREFIX` defaults.
+It cannot be combined with `--system` or API prefix/database overrides. The root
+must already exist. `--platform linux-x86_64` (or another ADPM platform) selects
+an image target instead of the host. A clean root can be moved; the next root
+operation rebases ownership and rollback paths. After boot, use `--root /`.
+Recover unfinished transactions before moving an image. History keeps the
+original event data.
+
+Without `--root`, existing prefix installation behavior remains unchanged.
+`--payload DIR` packages a tree under `payload/PLATFORM`; ordinary prefix mode
+still strips leading `usr`/`usr/local`. Payload links must be relative and stay
+inside the package tree. Target paths with symlink parents are rejected, including
+merged-usr aliases; package the actual destination directories. Payloads cannot
+write ADPM's target database. Wheel installation in root mode is rejected;
+stage Python files into the payload instead of running host pip.
+
+### Hook runtimes
+
+Hook flags are repeatable. `.sash` sources use **sash --local** (the
+[After Dark sash project](https://github.com/afterdarksys/sash)); `.py` sources
+use `python3`; other source names use Bash. Archives contain `PREINSTALL.sash`,
+`POSTINSTALL.py`, etc. Source files need not be executable.
+
+For each phase ADPM chooses the first packaged implementation whose runtime is
+available: **sash, Bash, Python**. Alternatives must be separate scripts written
+for their runtimes. Missing runtimes permit fallback; a script's nonzero exit
+never does. Both phases are checked before file changes. An explicit post-install
+implementation supersedes legacy `INSTALL.sh`; the legacy hook runs only when
+no explicit post-install implementation exists. New builds with an explicit
+post-install script do not generate a no-op legacy fallback.
+
+Hooks run after package validation. Pre-install precedes payload changes;
+post-install follows payload installation and precedes success recording. During
+upgrades, the incoming pre-install hook sees the old files. Rollback and uninstall
+do not execute these hooks. Hooks run from the extracted package directory and
+inherit installer privileges, environment, stdout, and stderr. Use `set -e` in
+sash/Bash hooks when failed commands must abort the script. Sash native `fs`
+operations and local pipefail support are documented in its `docs/INSTALLER.md`.
+
+| Environment variable | Value |
+| --- | --- |
+| `ADPM_PACKAGE_NAME`, `ADPM_PACKAGE_VERSION` | Incoming package identity |
+| `PACKAGE_NAME`, `PACKAGE_VERSION` | Compatibility aliases |
+| `ADPM_PREFIX` | Effective absolute prefix; `/` inside chroot |
+| `ADPM_ROOT` | Target root; `/` inside chroot; empty in ordinary prefix mode |
+| `ADPM_DB` | Effective state directory |
+| `ADPM_PACKAGE_ROOT` | Extracted package directory, also working directory |
+| `ADPM_PLATFORM` | Selected platform |
+| `ADPM_ACTION` | `install` or `upgrade` |
+| `ADPM_HOOK` | `preinstall` or `postinstall` |
+
+### Chroot execution
+
+By default hooks execute on the host and must use `ADPM_ROOT`/`ADPM_PREFIX` when
+addressing target files. On Linux, `--root DIR --chroot` executes hooks inside
+that root and requires root privileges. The target must already contain a
+working hook runtime and its loader/libraries. Runtime lookup checks target
+`/usr/bin`, `/bin`, and `/usr/local/bin`; ADPM does not inject a shell or silently
+switch to host execution. Cross-architecture chroot requires execution support
+provided by the host (for example, configured binfmt emulation). ADPM does not
+mount `/proc`, `/sys`, or `/dev` or configure namespaces. Chroot is filesystem
+relocation, not a security sandbox for privileged scripts.
+
+### Transaction recovery
+
+Install and upgrade journal the old managed files, files about to be replaced,
+and ownership/installed records before executing hooks. On an error ADPM restores
+those files and records and removes newly installed files. An install lock
+serializes mutations per database. A durable journal blocks subsequent mutations
+if the process is interrupted:
+
+```bash
+adpm install --root ./target --recover
+# Ordinary prefix installs: use the original ADPM_DB and ADPM_PREFIX.
+adpm install --recover
+```
+
+Recovery is retryable. A committed journal is cleaned up without undoing the
+successful installation. Recovery appends a history event; history is not erased.
+This is recovery of ADPM-managed files, not a whole-filesystem snapshot: arbitrary
+hook-created files, account/service changes, Python pip effects in prefix mode,
+and other external side effects are not undone or automatically owned/uninstalled.
+Use idempotent hooks. Uninstall and explicit rollback are serialized but do not
+yet have their own recovery transactions. Disk partitioning, bootloader setup,
+and boot validation remain OS-installer work beyond package installation.
+
 ## Configuration and Automation
 
 ADPM reads YAML configuration (with a `.cfg` extension) from `/etc/adpm/` and

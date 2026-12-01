@@ -26,12 +26,15 @@ import (
 
 // Options are the adpm build flags.
 type Options struct {
-	Name, Version, Output, Platform, Compress   string
-	Strip, Sign, SBOM, Detect, Relocate, Legacy bool
-	Record                                      bool
-	Key, SourceDir, SourceURL, SourceRef, DB    string
-	Binaries, Libraries, Python, Dependencies   []string
-	Stdout, Stderr                              io.Writer
+	Payload                                         string
+	PreinstallAlternatives, PostinstallAlternatives []string
+	Preinstall, Postinstall                         string
+	Name, Version, Output, Platform, Compress       string
+	Strip, Sign, SBOM, Detect, Relocate, Legacy     bool
+	Record                                          bool
+	Key, SourceDir, SourceURL, SourceRef, DB        string
+	Binaries, Libraries, Python, Dependencies       []string
+	Stdout, Stderr                                  io.Writer
 }
 
 // Result is the archive and the metadata embedded in it.
@@ -271,6 +274,11 @@ func Build(opts Options) (Result, error) {
 	if err := addFiles(opts.Libraries, filepath.Join(stage, "lib", platform), true); err != nil {
 		return Result{}, err
 	}
+	if opts.Payload != "" {
+		if err := copyPayloadTree(opts.Payload, filepath.Join(stage, "payload", platform)); err != nil {
+			return Result{}, err
+		}
+	}
 	if opts.Relocate {
 		opts.Detect = true
 	}
@@ -319,8 +327,42 @@ func Build(opts Options) (Result, error) {
 		}
 		meta["sbom"] = sbom
 	}
-	if err := writeHook(stage, opts.Name, opts.Version); err != nil {
-		return Result{}, err
+	if opts.Postinstall == "" && len(opts.PostinstallAlternatives) == 0 {
+		if err := writeHook(stage, opts.Name, opts.Version); err != nil {
+			return Result{}, err
+		}
+	}
+	for _, phase := range []struct {
+		name    string
+		sources []string
+	}{
+		{"PREINSTALL", append([]string{opts.Preinstall}, opts.PreinstallAlternatives...)},
+		{"POSTINSTALL", append([]string{opts.Postinstall}, opts.PostinstallAlternatives...)},
+	} {
+		seen := map[string]bool{}
+		for _, source := range phase.sources {
+			if source == "" {
+				continue
+			}
+			ext := filepath.Ext(source)
+			if ext != ".sash" && ext != ".py" {
+				ext = ".sh"
+			}
+			if seen[ext] {
+				return Result{}, fmt.Errorf("duplicate %s hook runtime %s", phase.name, ext)
+			}
+			seen[ext] = true
+			info, err := os.Stat(source)
+			if err != nil {
+				return Result{}, err
+			}
+			if !info.Mode().IsRegular() {
+				return Result{}, fmt.Errorf("%s must be a regular file", source)
+			}
+			if err := CopyPayload(source, filepath.Join(stage, phase.name+ext)); err != nil {
+				return Result{}, err
+			}
+		}
 	}
 	encoded, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
