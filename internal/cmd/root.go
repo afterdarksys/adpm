@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -22,7 +23,13 @@ A lightweight package manager for bundling complex dependencies
 }
 
 func Execute() {
-	if err := rootCmd.Execute(); err != nil {
+	err := rootCmd.Execute()
+	code := 0
+	if err != nil {
+		code = 1
+	}
+	err = errors.Join(err, finishCommandLogging(code))
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

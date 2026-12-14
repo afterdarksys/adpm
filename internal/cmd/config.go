@@ -10,7 +10,6 @@ import (
 	adpmconfig "github.com/afterdarksys/adpm/internal/config"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-	"gopkg.in/yaml.v3"
 )
 
 var (
@@ -31,6 +30,12 @@ func loadConfiguration(cmd *cobra.Command, _ []string) error {
 		"adpm.cfg", home, os.Getenv("ADPM_CONFIG"), configPath))
 	if err != nil {
 		return err
+	}
+	verifying, _ := cmd.Flags().GetBool("verify")
+	if cmd != configCmd || !verifying {
+		if err := startCommandLogging(cmd, home); err != nil {
+			return err
+		}
 	}
 	effectiveAuto, autoConfigSources, err = adpmconfig.Load(adpmconfig.CandidatePaths(
 		"adpm_auto.cfg", home, os.Getenv("ADPM_AUTO_CONFIG"), autoConfigPath))
@@ -131,23 +136,18 @@ var configCmd = &cobra.Command{
 	Use:   "config",
 	Short: "Show effective CLI and automation configuration",
 	Args:  cobra.NoArgs,
-	RunE: func(cmd *cobra.Command, args []string) error {
-		output := map[string]interface{}{
-			"cli": effectiveConfig, "automation": effectiveAuto,
-			"sources": map[string]interface{}{"cli": configSources, "automation": autoConfigSources},
-		}
-		encoded, err := yaml.Marshal(output)
-		if err != nil {
-			return err
-		}
-		fmt.Print(string(encoded))
-		return nil
-	},
+	RunE:  runConfig,
 }
 
 func init() {
 	rootCmd.PersistentFlags().StringVar(&configPath, "config", "", "Explicit adpm.cfg path (also ADPM_CONFIG)")
 	rootCmd.PersistentFlags().StringVar(&autoConfigPath, "auto-config", "", "Explicit adpm_auto.cfg path (also ADPM_AUTO_CONFIG)")
 	rootCmd.PersistentPreRunE = loadConfiguration
+	configCmd.Flags().Bool("show", false, "Show merged configuration and its source files (default)")
+	configCmd.Flags().Bool("verify", false, "Validate configuration without contacting repositories or creating logs")
+	configCmd.Flags().Bool("auto-detect", false, "Generate configuration with detected distribution metadata and missing path defaults")
+	configCmd.Flags().Bool("dist-show", false, "Show previously imported distribution metadata and source hashes")
+	configCmd.Flags().String("output", "", "Write detected configuration to a new file instead of stdout")
+	configCmd.MarkFlagsMutuallyExclusive("show", "verify", "auto-detect", "dist-show")
 	rootCmd.AddCommand(configCmd)
 }

@@ -459,6 +459,45 @@ Remote installs require expiring Ed25519 catalog signatures; `adpm update` uses 
 values for a command (`install.verify`, `sign.key`) unless the flag is passed
 on the command line.
 
+Package discovery and cache maintenance use those configured repositories:
+
+```sh
+adpm repo generate /srv/adpm/packages  # Build a local repository index
+adpm repo refresh                    # Create/update the catalog cache
+adpm list                            # Available packages across repositories
+adpm search nginx --repo upstream
+adpm search nginx --offline --json
+```
+
+The bundled `scripts/adpm-refresh` runs metadata refreshes from cron without
+installing packages. See [scheduled refresh setup](specs/remote-repositories.md#list-search-and-scheduled-refresh)
+for configuration, trust requirements, cache behavior, and a crontab example.
+
+File logging can write to any configured absolute path:
+
+```yaml
+logging:
+  file: /var/log/adpm/actions.jsonl
+  level: info
+```
+
+Use a path writable by the account running ADPM. `--log-file` or `ADPM_LOG_FILE`
+overrides the location. See [file logging](specs/configuration.md#file-logging)
+for event fields, permissions, filtering, and rotation.
+
+Inspect, validate, or generate configuration from the host:
+
+```sh
+adpm config --show
+adpm config --verify
+adpm config --auto-detect --output ./detected.cfg
+adpm config --config ./detected.cfg --dist-show
+```
+
+Detection preserves existing settings and records distro identity plus native
+configuration source hashes. It does not convert native repositories into ADPM
+catalogs. See [distribution detection](specs/configuration.md#distribution-detection-display-and-verification).
+
 ## Package signatures
 
 Creators sign the archive bytes with Ed25519. The signature is

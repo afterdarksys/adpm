@@ -120,3 +120,58 @@ has been accepted. Expiry still relies on the host clock. This is not full TUF.
 `adpm update` now uses the same authenticated catalog client, replay checks, and
 cache as remote installs. It reports versions without fetching package payloads.
 Remote installs do not provide historical rollback or replayable lockfiles yet.
+
+## List, search, and scheduled refresh
+
+Set repository locations in `/etc/adpm/adpm.cfg` or `~/.adpm/adpm.cfg`:
+
+```yaml
+database: ~/.local/share/adpm
+repositories:
+  - name: local
+    path: /srv/adpm/packages
+  - name: upstream
+    url: https://packages.example.com/adpm
+```
+
+A local `path` can also point directly at an index file. A server is configured
+through its HTTPS `url`; no separate server setting is needed. Remote catalogs
+require the publisher's trusted public key and an unexpired Ed25519 signature.
+
+```sh
+adpm repo generate /srv/adpm/packages   # Publisher: build index from archives
+adpm repo refresh                     # Client: create/update metadata cache
+adpm list                             # Fetch and list all configured catalogs
+adpm search lib --repo upstream        # Case-insensitive package-name substring
+adpm search lib --offline --json       # Query previously cached catalogs
+adpm list --offline
+adpm update                           # Refresh and compare with installed versions
+adpm status                           # Show installed packages
+```
+
+`--repo NAME` (also `@NAME`) limits list/search/refresh to one configured entry.
+`list` shows available packages, including multiple versions, rather than only
+installed packages. List and search refresh online unless `--offline` is passed.
+Any repository failure produces a nonzero exit status; list/search can still
+print results from repositories that succeeded. Refresh attempts all repositories.
+
+Local snapshots are stored alongside remote catalogs under
+`DATABASE/repository-cache`. Use the same configured path and database for an
+offline local query. Local snapshots are unsigned; administrator policy denying
+local repositories still applies. Invalid JSON and failed reads preserve the
+previous snapshot. Offline remote queries still require valid trust and unexpired
+signatures. Refresh never downloads package payloads or installs upgrades.
+
+The bundled `scripts/adpm-refresh` is a POSIX shell wrapper suitable for cron.
+Copy it to your preferred executable directory and use absolute paths in cron:
+
+```cron
+# Run in the same user's crontab as normal ADPM operations, every six hours.
+0 */6 * * * ADPM_BIN=/usr/local/bin/adpm /usr/local/bin/adpm-refresh --config /home/alice/.adpm/adpm.cfg >> /home/alice/adpm-refresh.log 2>&1
+```
+
+Set `database` to an absolute path in that configuration for predictable cron
+behavior. The wrapper forwards arguments and ADPM's exit status. It does not
+register a cron job automatically. The client refreshes published indexes; a
+publisher must rerun `repo generate` when archives change, re-sign before expiry,
+and increase `--catalog-version` on each publication when using versioned catalogs.

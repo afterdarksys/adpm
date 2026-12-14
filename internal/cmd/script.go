@@ -66,7 +66,7 @@ Entitlements are deny-by-default. Use flags to grant access:
 		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "script error: %v\n", err)
-			os.Exit(1)
+			exitCommand(1)
 		}
 	},
 }

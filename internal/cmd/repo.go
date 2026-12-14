@@ -50,12 +50,12 @@ var generateRepoCmd = &cobra.Command{
 		targetDir, err := filepath.Abs(args[0])
 		if err != nil {
 			fmt.Printf("Error: Invalid directory path: %v\n", err)
-			os.Exit(1)
+			exitCommand(1)
 		}
 
 		if info, err := os.Stat(targetDir); err != nil || !info.IsDir() {
 			fmt.Printf("Error: %s is not a valid directory\n", targetDir)
-			os.Exit(1)
+			exitCommand(1)
 		}
 
 		repoName, _ := cmd.Flags().GetString("name")
@@ -64,11 +64,11 @@ var generateRepoCmd = &cobra.Command{
 		expires, err := signingExpiry(cmd)
 		if err != nil {
 			fmt.Fprintln(cmd.ErrOrStderr(), err)
-			os.Exit(1)
+			exitCommand(1)
 		}
 		if !expires.IsZero() && !signIndex {
 			fmt.Fprintln(cmd.ErrOrStderr(), "--expires requires --sign")
-			os.Exit(1)
+			exitCommand(1)
 		}
 
 		fmt.Printf("Scanning directory for ADPM packages: %s\n", targetDir)
@@ -76,7 +76,7 @@ var generateRepoCmd = &cobra.Command{
 		files, err := os.ReadDir(targetDir)
 		if err != nil {
 			fmt.Printf("Error reading directory: %v\n", err)
-			os.Exit(1)
+			exitCommand(1)
 		}
 
 		version, _ := cmd.Flags().GetUint64("catalog-version")
@@ -119,12 +119,12 @@ var generateRepoCmd = &cobra.Command{
 		catalogBytes, err := json.MarshalIndent(catalog, "", "  ")
 		if err != nil {
 			fmt.Printf("Error generating JSON: %v\n", err)
-			os.Exit(1)
+			exitCommand(1)
 		}
 
 		if err := os.WriteFile(indexPath, catalogBytes, 0644); err != nil {
 			fmt.Printf("Error writing index.json: %v\n", err)
-			os.Exit(1)
+			exitCommand(1)
 		}
 
 		fmt.Printf("✓ Created repository catalog: %s\n", indexPath)
@@ -132,7 +132,7 @@ var generateRepoCmd = &cobra.Command{
 		if signIndex {
 			if err := signCatalog(indexPath, key, expires); err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "Catalog signing failed: %v\n", err)
-				os.Exit(1)
+				exitCommand(1)
 			}
 			fmt.Println("✓ Signed repository catalog")
 		}
@@ -250,7 +250,7 @@ or a direct path to an index.json file.`,
 		target, err := filepath.Abs(args[0])
 		if err != nil {
 			fmt.Printf("Error: Invalid path: %v\n", err)
-			os.Exit(1)
+			exitCommand(1)
 		}
 
 		indexPath := target
@@ -262,13 +262,13 @@ or a direct path to an index.json file.`,
 		if err != nil {
 			fmt.Printf("Error: Cannot read index (%s): %v\n", indexPath, err)
 			fmt.Println("Hint: run 'adpm repo generate <directory>' first.")
-			os.Exit(1)
+			exitCommand(1)
 		}
 
 		var catalog CatalogIndex
 		if err := json.Unmarshal(catalogBytes, &catalog); err != nil {
 			fmt.Printf("Error: Malformed index.json: %v\n", err)
-			os.Exit(1)
+			exitCommand(1)
 		}
 
 		nameFilter, _ := cmd.Flags().GetString("name")
@@ -297,7 +297,7 @@ or a direct path to an index.json file.`,
 			out, err := json.MarshalIndent(matches, "", "  ")
 			if err != nil {
 				fmt.Printf("Error: Cannot encode results: %v\n", err)
-				os.Exit(1)
+				exitCommand(1)
 			}
 			fmt.Println(string(out))
 			return

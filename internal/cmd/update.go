@@ -31,24 +31,11 @@ var updateCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		policy, err := security.LoadSystem()
+		client, denyLocal, err := catalogClient(cmd)
 		if err != nil {
 			return err
 		}
-		db, err := state.DatabasePath("")
-		if err != nil {
-			return err
-		}
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return err
-		}
-		trust := sign.DefaultTrustDirs(home, os.Getenv("ADPM_TRUSTED_KEY_DIR"))
-		if policy.Version != 0 || os.Geteuid() == 0 {
-			trust = sign.SystemTrustDirs("")
-		}
-		client := repository.Client{CacheDir: filepath.Join(db, "repository-cache"), TrustDirs: trust, KeyScopes: policy.Repositories, RequireVersion: policy.RequireCatalogVersion}
-		reports, err := update.CheckAuthenticated(cmd.Context(), repos, installed, client, policy.DenyLocal)
+		reports, err := update.CheckAuthenticated(cmd.Context(), repos, installed, client, denyLocal)
 		writer := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(writer, "REPOSITORY\tPACKAGE\tAVAILABLE\tINSTALLED\tSTATUS")
 		for _, report := range reports {
@@ -87,4 +74,25 @@ func installedVersions() (map[string]string, error) {
 		}
 	}
 	return installed, nil
+}
+
+func catalogClient(cmd *cobra.Command) (repository.Client, bool, error) {
+	policy, err := security.LoadSystem()
+	if err != nil {
+		return repository.Client{}, false, err
+	}
+	db, err := state.DatabasePath("")
+	if err != nil {
+		return repository.Client{}, false, err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return repository.Client{}, false, err
+	}
+	trust := sign.DefaultTrustDirs(home, os.Getenv("ADPM_TRUSTED_KEY_DIR"))
+	if policy.Version != 0 || os.Geteuid() == 0 {
+		trust = sign.SystemTrustDirs("")
+	}
+	offline, _ := cmd.Flags().GetBool("offline")
+	return repository.Client{CacheDir: filepath.Join(db, "repository-cache"), TrustDirs: trust, KeyScopes: policy.Repositories, RequireVersion: policy.RequireCatalogVersion, Offline: offline}, policy.DenyLocal, nil
 }

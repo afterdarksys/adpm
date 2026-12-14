@@ -81,7 +81,7 @@ func CheckAuthenticated(ctx context.Context, repos []config.Repository, installe
 			if denyLocal {
 				return nil, fmt.Errorf("security policy denies local repositories")
 			}
-			return readLocal(repo.Path)
+			return client.LocalCatalog(ctx, repo.Path)
 		}
 		return client.Catalog(ctx, repo.URL)
 	})

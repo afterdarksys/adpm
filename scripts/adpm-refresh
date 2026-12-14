@@ -1,0 +1,5 @@
+#!/bin/sh
+# Schedule under the same user and with the same configuration/database as ADPM.
+# Optional ADPM_BIN must be one executable path, not a shell command.
+set -eu
+exec "${ADPM_BIN:-adpm}" repo refresh "$@"
