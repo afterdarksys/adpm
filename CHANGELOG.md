@@ -1,5 +1,23 @@
 # Changelog
 
+## Package maintenance and installed security advisories
+
+- Preserve and merge declared configurations, retaining `.adpmnew` proposals on conflict.
+- Support version-scoped package replacements, runtime-cycle unpack/configure phases, and atomic package-set removal.
+- Journal removal, rollback, and prior rollback snapshots; flush managed changes before commit.
+- Generate architecture-qualified ELF SONAME/interpreter dependencies without executing package binaries.
+- Add `adpm security` with OSV/Arch matching, native Linux inventory, CISA KEV enrichment, cached/offline reports, and source-confirmed zero-day filters.
+- Retain upstream advisory/SBOM identities, including original converted Arch versions and versioned Python-wheel PURLs.
+- Add prepared-root burn-in and process-interruption recovery tests.
+
+## Security policy milestone
+
+- Add root-owned installation policy for signatures, scans, hook denial, and approved repository signers.
+- Reject replayed versioned catalogs and authenticate CLI update checks.
+- Report scanner failures and unknown coverage explicitly; enforce findings before installation hooks.
+- Verify direct-install archives from private staged copies.
+- Document activation and limits in `specs/security-policy.md`.
+
 All notable changes to ADPM will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),

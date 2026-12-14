@@ -107,8 +107,13 @@ func TestCatalogRejectsBadSignatures(t *testing.T) {
 				t.Fatal("accepted invalid catalog")
 			}
 			files, _ := os.ReadDir(c.CacheDir)
-			if len(files) != 0 {
-				t.Fatal("invalid catalog cached")
+			for _, file := range files {
+				// Persistent lock files carry no catalog data and must not be
+				// unlinked while another process may hold the same inode.
+				if strings.HasPrefix(file.Name(), ".catalog-") && strings.HasSuffix(file.Name(), ".lock") {
+					continue
+				}
+				t.Fatalf("invalid catalog cached: %s", file.Name())
 			}
 		})
 	}

@@ -111,13 +111,12 @@ authenticated catalog supplies the package checksum; a separate remote checksum
 sidecar is not required. Local archive flags retain their existing Ed25519/GPG
 and checksum-sidecar behavior.
 
-All trusted Ed25519 keys can currently sign any configured repository. There is
-no per-repository key pinning or monotonic catalog version protection: an older
-valid catalog can be replayed until its signature expires. Expiry relies on the
-host clock. Use appropriately short catalog validity periods and remove revoked
-keys from the trust store. This is not a full TUF implementation.
+Without administrator policy, trusted Ed25519 keys can sign any repository.
+[Security policy](security-policy.md) adds per-repository signer scopes and can
+require versioned catalogs. Positive catalog versions enable per-cache monotonic
+replay protection; unversioned catalogs remain compatible until versioned metadata
+has been accepted. Expiry still relies on the host clock. This is not full TUF.
 
-`adpm update` remains a version-reporting command using its existing HTTPS catalog
-reader; it does not authenticate signed catalogs or populate this install cache.
-Use `install --repo ... --plan` for an authenticated dependency selection.
+`adpm update` now uses the same authenticated catalog client, replay checks, and
+cache as remote installs. It reports versions without fetching package payloads.
 Remote installs do not provide historical rollback or replayable lockfiles yet.

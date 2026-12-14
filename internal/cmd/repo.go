@@ -31,6 +31,7 @@ type PackageEntry struct {
 }
 
 type CatalogIndex struct {
+	Version     uint64         `json:"version,omitempty"`
 	Repository  string         `json:"repository"`
 	GeneratedAt string         `json:"generated_at"`
 	Packages    []PackageEntry `json:"packages"`
@@ -78,7 +79,9 @@ var generateRepoCmd = &cobra.Command{
 			os.Exit(1)
 		}
 
+		version, _ := cmd.Flags().GetUint64("catalog-version")
 		catalog := CatalogIndex{
+			Version:     version,
 			Repository:  repoName,
 			GeneratedAt: time.Now().UTC().Format(time.RFC3339),
 			Packages:    make([]PackageEntry, 0),
@@ -332,6 +335,7 @@ func init() {
 	repoCmd.AddCommand(generateRepoCmd)
 	repoCmd.AddCommand(searchRepoCmd)
 
+	generateRepoCmd.Flags().Uint64("catalog-version", 0, "Monotonically increasing catalog version (required by strict policy)")
 	generateRepoCmd.Flags().String("name", "Local ADPM Repository", "Display name for the repository index")
 	generateRepoCmd.Flags().Bool("sign", false, "Sign index.json with an Ed25519 key file or GPG key ID")
 	generateRepoCmd.Flags().String("key", "", "Ed25519 private key file or GPG key ID")

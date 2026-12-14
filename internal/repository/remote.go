@@ -1,7 +1,7 @@
 // Package repository fetches authenticated catalogs and content-addressed archives.
 // Remote catalogs must have an expiring Ed25519 signature from the caller's trust
 // store. Offline reads recheck signatures, expiry, and archive hashes. This is not
-// a TUF implementation: valid older catalogs can be replayed until they expire.
+// a TUF implementation. Versioned catalogs have per-cache replay protection.
 package repository
 
 import (
@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/afterdarksys/adpm/internal/permissions"
@@ -30,9 +31,11 @@ const (
 )
 
 type Client struct {
-	CacheDir  string
-	TrustDirs []string
-	Offline   bool
+	CacheDir       string
+	TrustDirs      []string
+	Offline        bool
+	KeyScopes      map[string][]string
+	RequireVersion bool
 	// HTTP supplies a transport for tests or private CA deployments. Redirect
 	// policy and a finite timeout are enforced even with a supplied client.
 	HTTP *http.Client
@@ -176,7 +179,31 @@ func (c Client) Catalog(ctx context.Context, raw string) ([]byte, error) {
 	if err := c.initCache(); err != nil {
 		return nil, err
 	}
+	var allowed []string
+	if c.KeyScopes != nil {
+		for source, keys := range c.KeyScopes {
+			canonical, e := IndexURL(source)
+			if e != nil {
+				return nil, e
+			}
+			if canonical == index {
+				allowed = append(allowed, keys...)
+			}
+		}
+		if len(allowed) == 0 {
+			return nil, fmt.Errorf("repository is not allowed by security policy: %s", index)
+		}
+	}
 	key := sha256.Sum256([]byte(index))
+	lock, err := os.OpenFile(filepath.Join(c.CacheDir, fmt.Sprintf(".catalog-%x.lock", key)), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return nil, fmt.Errorf("catalog refresh already active: %w", err)
+	}
+	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 	path := filepath.Join(c.CacheDir, fmt.Sprintf("catalog-%x.json", key))
 	var pair cachedCatalog
 	if c.Offline {
@@ -224,8 +251,23 @@ func (c Client) Catalog(ctx context.Context, raw string) ([]byte, error) {
 	if err := os.WriteFile(file+sign.SigSuffix, pair.Signature, 0600); err != nil {
 		return nil, err
 	}
-	if _, err := sign.Verify(file, "", c.TrustDirs, time.Now()); err != nil {
+	result, err := sign.Verify(file, "", c.TrustDirs, time.Now())
+	if err != nil {
 		return nil, fmt.Errorf("catalog authentication: %w", err)
+	}
+	if allowed != nil {
+		matched := false
+		for _, id := range allowed {
+			if strings.EqualFold(id, result.KeyID) {
+				matched = true
+			}
+		}
+		if !matched {
+			return nil, fmt.Errorf("catalog signer is not authorized for %s", index)
+		}
+	}
+	if err := c.checkVersion(path+".version", pair.Catalog); err != nil {
+		return nil, err
 	}
 	if !c.Offline {
 		data, err := json.Marshal(pair)
@@ -398,5 +440,55 @@ func atomicWrite(path string, data []byte) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return os.Rename(f.Name(), path)
+	if err := os.Rename(f.Name(), path); err != nil {
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}
+
+// Persist the high-water mark separately from the replaceable catalog pair.
+// Callers must hold the per-catalog lock across checking and writing.
+func (c Client) checkVersion(path string, data []byte) error {
+	var catalog struct {
+		Version uint64 `json:"version"`
+	}
+	if err := json.Unmarshal(data, &catalog); err != nil {
+		return err
+	}
+	if c.RequireVersion && catalog.Version == 0 {
+		return fmt.Errorf("security policy requires a positive catalog version")
+	}
+	type mark struct {
+		Version uint64 `json:"version"`
+		Digest  string `json:"digest"`
+	}
+	var previous mark
+	old, err := readLimited(path, 1024)
+	if err == nil {
+		if err := json.Unmarshal(old, &previous); err != nil {
+			return fmt.Errorf("invalid catalog replay state: %w", err)
+		}
+		if previous.Version == 0 || !validDigest(previous.Digest) {
+			return fmt.Errorf("invalid catalog replay state")
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(data))
+	if catalog.Version < previous.Version {
+		return fmt.Errorf("catalog replay rejected: version %d is older than %d", catalog.Version, previous.Version)
+	}
+	if catalog.Version == previous.Version && previous.Version > 0 && digest != previous.Digest {
+		return fmt.Errorf("catalog version reused with different contents")
+	}
+	if catalog.Version > previous.Version {
+		encoded, _ := json.Marshal(mark{catalog.Version, digest})
+		return atomicWrite(path, encoded)
+	}
+	return nil
 }

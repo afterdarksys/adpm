@@ -1,12 +1,15 @@
 package cmd
 
 import (
-	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"text/tabwriter"
 
 	"github.com/afterdarksys/adpm/internal/config"
+	"github.com/afterdarksys/adpm/internal/repository"
+	"github.com/afterdarksys/adpm/internal/security"
+	"github.com/afterdarksys/adpm/internal/sign"
 	"github.com/afterdarksys/adpm/internal/state"
 	"github.com/afterdarksys/adpm/internal/update"
 	"github.com/spf13/cobra"
@@ -28,7 +31,24 @@ var updateCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		reports, err := update.Check(context.Background(), repos, installed, nil)
+		policy, err := security.LoadSystem()
+		if err != nil {
+			return err
+		}
+		db, err := state.DatabasePath("")
+		if err != nil {
+			return err
+		}
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		trust := sign.DefaultTrustDirs(home, os.Getenv("ADPM_TRUSTED_KEY_DIR"))
+		if policy.Version != 0 || os.Geteuid() == 0 {
+			trust = sign.SystemTrustDirs("")
+		}
+		client := repository.Client{CacheDir: filepath.Join(db, "repository-cache"), TrustDirs: trust, KeyScopes: policy.Repositories, RequireVersion: policy.RequireCatalogVersion}
+		reports, err := update.CheckAuthenticated(cmd.Context(), repos, installed, client, policy.DenyLocal)
 		writer := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(writer, "REPOSITORY\tPACKAGE\tAVAILABLE\tINSTALLED\tSTATUS")
 		for _, report := range reports {

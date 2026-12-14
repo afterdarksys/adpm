@@ -11,8 +11,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/afterdarksys/adpm/internal/advisory"
 	"github.com/afterdarksys/adpm/internal/permissions"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,6 +30,11 @@ import (
 
 // Options are the adpm build flags.
 type Options struct {
+	Advisory                                        advisory.Identity
+	NoHooks                                         bool
+	ConfigFiles                                     []string
+	Replaces                                        []string
+	ELFDependencies                                 bool
 	BuildDependencies, Provides, Conflicts          []string
 	Payload                                         string
 	PreinstallAlternatives, PostinstallAlternatives []string
@@ -201,6 +208,10 @@ func Platform() (string, error) {
 
 // Build stages inputs and writes name-version.adpm.
 func Build(opts Options) (Result, error) {
+	if opts.NoHooks && (opts.Preinstall != "" || opts.Postinstall != "" || len(opts.PreinstallAlternatives) > 0 || len(opts.PostinstallAlternatives) > 0) {
+		return Result{}, fmt.Errorf("--no-hooks cannot be combined with install scripts")
+	}
+
 	if _, err := state.EnsureIdentity(opts.Name, "package"); err != nil {
 		return Result{}, err
 	}
@@ -259,6 +270,7 @@ func Build(opts Options) (Result, error) {
 		"packager":     "After Dark Systems Package Manager",
 		"platforms":    []string{platform},
 		"dependencies": dependencies,
+		"config_files": opts.ConfigFiles,
 		"install": map[string]any{
 			"requires_root":  false,
 			"install_prefix": "~/.local",
@@ -267,7 +279,13 @@ func Build(opts Options) (Result, error) {
 		"provenance": provenance,
 	}
 
-	for field, values := range map[string][]string{"build_dependencies": opts.BuildDependencies, "provides": opts.Provides, "conflicts": opts.Conflicts} {
+	if opts.Advisory != (advisory.Identity{}) {
+		if !opts.Advisory.Valid() {
+			return Result{}, fmt.Errorf("advisory identity requires a versioned PURL or exact ecosystem/name/version")
+		}
+		meta["advisory"] = opts.Advisory
+	}
+	for field, values := range map[string][]string{"build_dependencies": opts.BuildDependencies, "provides": opts.Provides, "conflicts": opts.Conflicts, "replaces": opts.Replaces} {
 		declarations := map[string]any{}
 		for _, value := range values {
 			name, constraint, err := ParseDependency(value)
@@ -308,6 +326,36 @@ func Build(opts Options) (Result, error) {
 	}
 	if opts.Payload != "" {
 		if err := copyPayloadTree(opts.Payload, filepath.Join(stage, "payload", platform)); err != nil {
+			return Result{}, err
+		}
+	}
+	if len(opts.ConfigFiles) > 64 {
+		return Result{}, fmt.Errorf("at most 64 configuration files")
+	}
+	seenConfigs := map[string]bool{}
+	for _, name := range opts.ConfigFiles {
+		if name == "" || filepath.IsAbs(name) || filepath.Clean(name) != name || name == ".." || strings.HasPrefix(name, "../") || strings.Contains(name, "\\") || seenConfigs[name] {
+			return Result{}, fmt.Errorf("invalid or duplicate config path %q", name)
+		}
+		seenConfigs[name] = true
+		path := filepath.Join(stage, "payload", platform, name)
+		info, err := os.Lstat(path)
+		if err != nil {
+			return Result{}, err
+		}
+		if !info.Mode().IsRegular() || info.Size() > 1<<20 {
+			return Result{}, fmt.Errorf("config must be a regular payload file of at most 1 MiB")
+		}
+	}
+	if opts.ELFDependencies {
+		if opts.Payload == "" || len(opts.Binaries) > 0 || len(opts.Libraries) > 0 {
+			return Result{}, fmt.Errorf("--elf-dependencies requires a payload-only Linux root layout")
+		}
+		report, err := InspectELF(filepath.Join(stage, "payload", platform), platform)
+		if err != nil {
+			return Result{}, err
+		}
+		if err := addELFMetadata(meta, report); err != nil {
 			return Result{}, err
 		}
 	}
@@ -359,7 +407,7 @@ func Build(opts Options) (Result, error) {
 		}
 		meta["sbom"] = sbom
 	}
-	if opts.Postinstall == "" && len(opts.PostinstallAlternatives) == 0 {
+	if !opts.NoHooks && opts.Postinstall == "" && len(opts.PostinstallAlternatives) == 0 {
 		if err := writeHook(stage, opts.Name, opts.Version); err != nil {
 			return Result{}, err
 		}
@@ -584,12 +632,19 @@ func generateSBOM(stage string) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		name := filepath.Base(wheel)
+		filename := filepath.Base(wheel)
+		parts := strings.Split(strings.TrimSuffix(filename, ".whl"), "-")
+		if len(parts) < 5 {
+			return nil, fmt.Errorf("invalid wheel filename %s", filename)
+		}
+		name := strings.ToLower(strings.ReplaceAll(parts[0], "_", "-"))
+		version := parts[1]
 		components = append(components, map[string]any{
-			"type":   "library",
-			"name":   name,
-			"purl":   "pkg:pypi/" + name,
-			"hashes": []any{map[string]any{"alg": "SHA-256", "content": sum}},
+			"type":    "library",
+			"name":    name,
+			"purl":    "pkg:pypi/" + url.PathEscape(name) + "@" + url.PathEscape(version),
+			"version": version,
+			"hashes":  []any{map[string]any{"alg": "SHA-256", "content": sum}},
 		})
 	}
 	return map[string]any{"format": "cyclonedx-adpm-basic", "version": "1.0", "components": components}, nil

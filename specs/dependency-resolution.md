@@ -75,12 +75,13 @@ and rejected. Prereleases are eligible when they satisfy the written constraints
   package names and explicit versioned capabilities.
 - Explicit package requests prefer the newest compatible candidate. Other
   packages prefer their installed version, avoiding unnecessary upgrades.
-- Every installed package name stays in the resulting system. Backtracking can
-  upgrade dependents when necessary, but never silently removes packages.
+- Installed names stay in the result unless an explicitly selected package declares
+  a version-matching replacement. Remaining dependents must still be satisfied.
 - Provider choices and package ordering are deterministic. Incompatible
   requirements report the requiring package and unsatisfied constraint.
-- Dependency cycles are rejected before installation. Search has a finite work
-  limit; this initial solver is not yet benchmarked for a full distro catalog.
+- Runtime dependency cycles are supported by unpacking the selected payload set
+  before configuration hooks. Search has a finite work limit; the solver is not
+  yet benchmarked for a full distro catalog.
 - All selected archives are staged and checked against catalog SHA-256 values.
   Their dependency metadata must match the catalog. Existing signature options
   (`--verify`, `--verify-required`) also apply; remote selections require Ed25519
@@ -88,7 +89,7 @@ and rejected. Prereleases are eligible when they satisfy the written constraints
   consistency, not publisher authenticity. Remote catalog signatures authenticate
   their hashes before downloads are used.
 - Platform compatibility, hooks, file ownership and collisions are checked before
-  payload mutation. File transfers between package owners are deliberately refused.
+  payload mutation. File transfers require an explicit version-matching replacement.
 - One installer lock and recovery journal cover the selected package set. Failure
   restores managed files and installed records. Hook effects outside those paths
   are not reversible. Recovery uses `adpm install --recover` with the same root.
@@ -104,15 +105,18 @@ metadata before relying on complete reverse-dependency protection.
 
 ## Remaining distro work
 
-- Per-repository signing-key scopes and monotonic catalog replay protection.
+- Delegated signing roles and per-package source binding (repository key scopes
+  and versioned catalog replay protection are available through security policy).
 - Replayable lockfiles and historical whole-system rollback.
 - Build graph scheduling, isolated build roots, and compiler bootstrap stages.
-- Automatic ELF SONAME/interpreter requirements and provider generation.
-- Cycle-aware unpack/configure phases, replacement/file ownership transfers,
-  distro version policy extensions, and solver scale benchmarks.
+- ELF symbol-version requirements, loader path validation, and broader ABI modeling
+  beyond the optional SONAME/interpreter metadata generator.
+- Pre-dependency/configure-hook ordering rules, distro version policy extensions,
+  and solver scale benchmarks.
 
 Native library bundling retains its existing behavior of excluding known system
 libraries. That exclusion does **not** prove those libraries exist in a target
 root. Distro packages must explicitly declare libc, loader, and ABI requirements;
-ADPM does not infer them yet. The old Python and shell installers do not implement
+Use `--elf-dependencies` for SONAME/interpreter inference on Linux payloads;
+other ABI/runtime requirements still need explicit declarations. The old Python and shell installers do not implement
 this solver; use the Go CLI for distro workflows.

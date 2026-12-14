@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"github.com/afterdarksys/adpm/internal/advisory"
 
 	"github.com/afterdarksys/adpm/internal/build"
 	"github.com/spf13/cobra"
@@ -36,6 +37,22 @@ var buildCmd = &cobra.Command{
 		payload, _ := cmd.Flags().GetString("payload")
 		preinstall, _ := cmd.Flags().GetStringArray("preinstall")
 		postinstall, _ := cmd.Flags().GetStringArray("postinstall")
+		advisoryName, _ := cmd.Flags().GetString("advisory-name")
+		advisoryVersion, _ := cmd.Flags().GetString("advisory-version")
+		ecosystem, _ := cmd.Flags().GetString("advisory-ecosystem")
+		purl, _ := cmd.Flags().GetString("advisory-purl")
+		if ecosystem != "" {
+			if advisoryName == "" {
+				advisoryName = name
+			}
+			if advisoryVersion == "" {
+				advisoryVersion = version
+			}
+		}
+		identity := advisory.Identity{Name: advisoryName, Version: advisoryVersion, Ecosystem: ecosystem, PURL: purl}
+		elfDeps, _ := cmd.Flags().GetBool("elf-dependencies")
+		configFiles, _ := cmd.Flags().GetStringArray("config-file")
+		noHooks, _ := cmd.Flags().GetBool("no-hooks")
 		noRecord, _ := cmd.Flags().GetBool("no-record-build")
 		binaries, _ := cmd.Flags().GetStringSlice("binaries")
 		libraries, _ := cmd.Flags().GetStringSlice("libraries")
@@ -43,9 +60,11 @@ var buildCmd = &cobra.Command{
 		dependencies, _ := cmd.Flags().GetStringArray("dependency")
 		buildDependencies, _ := cmd.Flags().GetStringArray("build-dependency")
 		provides, _ := cmd.Flags().GetStringArray("provides")
+		replaces, _ := cmd.Flags().GetStringArray("replaces")
 		conflicts, _ := cmd.Flags().GetStringArray("conflicts")
 		_, err = build.Build(build.Options{
-			BuildDependencies: buildDependencies, Provides: provides, Conflicts: conflicts,
+			Advisory: identity, NoHooks: noHooks, ConfigFiles: configFiles, ELFDependencies: elfDeps,
+			BuildDependencies: buildDependencies, Provides: provides, Conflicts: conflicts, Replaces: replaces,
 			Payload: payload, Name: name, Version: version, Output: out, Platform: platform, Compress: compress,
 			Strip: strip, Sign: sign, SBOM: sbom, Detect: detect, Relocate: relocate,
 			Record:                 !noRecord,
@@ -60,9 +79,17 @@ var buildCmd = &cobra.Command{
 
 func init() {
 	rootCmd.AddCommand(buildCmd)
+	buildCmd.Flags().String("advisory-ecosystem", "", "Exact OSV ecosystem, including distribution release when applicable")
+	buildCmd.Flags().String("advisory-name", "", "Upstream advisory package name (defaults to package name with ecosystem)")
+	buildCmd.Flags().String("advisory-version", "", "Exact upstream advisory version (defaults to package version with ecosystem)")
+	buildCmd.Flags().String("advisory-purl", "", "Versioned upstream package URL; alternative to ecosystem/name")
 	buildCmd.Flags().StringArray("build-dependency", nil, "Build-only requirement; recorded, not installed at runtime")
 	buildCmd.Flags().StringArray("provides", nil, "Versioned capability NAME=VERSION (repeatable)")
+	buildCmd.Flags().StringArray("replaces", nil, "Replace installed package NAME@CONSTRAINT in a resolved transaction (repeatable)")
 	buildCmd.Flags().StringArray("conflicts", nil, "Conflicting package or capability NAME@CONSTRAINT (repeatable)")
+	buildCmd.Flags().Bool("elf-dependencies", false, "Generate architecture-qualified ELF SONAME and interpreter dependencies from payload")
+	buildCmd.Flags().StringArray("config-file", nil, "Configuration path relative to payload, preserved and merged on upgrade (repeatable)")
+	buildCmd.Flags().Bool("no-hooks", false, "Build without generated install hooks; refuses explicit install scripts")
 	buildCmd.Flags().String("payload", "", "Filesystem tree to package with directory layout preserved")
 	buildCmd.Flags().StringArray("preinstall", nil, "Pre-install script (.sash preferred, .sh/.py fallback; repeatable)")
 	buildCmd.Flags().StringArray("postinstall", nil, "Post-install script (.sash preferred, .sh/.py fallback; repeatable)")

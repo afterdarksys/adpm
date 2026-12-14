@@ -21,6 +21,7 @@ type Package struct {
 	Version      string            `json:"version"`
 	Dependencies []Requirement     `json:"dependencies,omitempty"`
 	Provides     map[string]string `json:"provides,omitempty"`
+	Replaces     []Requirement     `json:"replaces,omitempty"`
 	Conflicts    []Requirement     `json:"conflicts,omitempty"`
 	Installed    bool              `json:"installed,omitempty"`
 	Archive      string            `json:"archive,omitempty"`
@@ -87,6 +88,15 @@ func FromMetadata(meta map[string]any) (Package, error) {
 	if err != nil {
 		return p, err
 	}
+	p.Replaces, err = Requirements(meta, "replaces")
+	if err != nil {
+		return p, err
+	}
+	for _, r := range p.Replaces {
+		if r.Name == p.Name {
+			return p, fmt.Errorf("package cannot replace itself")
+		}
+	}
 	p.Conflicts, err = Requirements(meta, "conflicts")
 	if err != nil {
 		return p, err
@@ -130,7 +140,22 @@ func Satisfies(p Package, r Requirement) bool {
 	match, err := Match(v, r.Constraint)
 	return err == nil && match
 }
+
+// Replaces applies to actual package identity, never virtual capabilities.
+func Replaces(a, b Package) bool {
+	for _, r := range a.Replaces {
+		r.PackageOnly = true
+		if Satisfies(b, r) {
+			return true
+		}
+	}
+	return false
+}
 func conflict(a, b Package) bool {
+	if Replaces(a, b) || Replaces(b, a) {
+		return true
+	}
+
 	for _, r := range a.Conflicts {
 		if Satisfies(b, r) {
 			return true
@@ -144,7 +169,8 @@ func conflict(a, b Package) bool {
 	return false
 }
 
-// Solve preserves every installed package name. Installed releases are preferred
+// Solve preserves installed names unless a selected package explicitly replaces
+// their installed version. Installed releases are preferred
 // unless explicitly requested. Backtracking handles diamonds and provider choices.
 func Solve(candidates []Package, requested []Requirement) ([]Package, error) {
 	roots := append([]Requirement{}, requested...)
@@ -197,6 +223,17 @@ func Solve(candidates []Package, requested []Requirement) ([]Package, error) {
 			return selected, nil
 		}
 		r := pending[0]
+		if r.PackageOnly && r.From == "installed system" {
+			for _, original := range pool {
+				if original.Installed && original.Name == r.Name {
+					for _, replacement := range selected {
+						if Replaces(replacement, original) {
+							return search(pending[1:], selected)
+						}
+					}
+				}
+			}
+		}
 		if _, err := Match("0", r.Constraint); err != nil {
 			return nil, err
 		}
@@ -252,7 +289,8 @@ func Solve(candidates []Package, requested []Requirement) ([]Package, error) {
 }
 
 func order(selected map[string]Package) ([]Package, error) {
-	// Deterministic dependency-first order. Cycles are rejected before any install.
+	// Deterministic dependency-first traversal; runtime cycles close a back edge.
+	// Installers must unpack the entire selected set before configuring packages.
 	var result []Package
 	marks := map[string]int{}
 	var visit func(string) error
@@ -261,7 +299,7 @@ func order(selected map[string]Package) ([]Package, error) {
 			return nil
 		}
 		if marks[name] == 1 {
-			return fmt.Errorf("dependency cycle involving %s", name)
+			return nil // Runtime cycles are unpacked together before configuration.
 		}
 		marks[name] = 1
 		p := selected[name]

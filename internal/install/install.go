@@ -28,6 +28,7 @@ import (
 
 	"github.com/afterdarksys/adpm/internal/permissions"
 	"github.com/afterdarksys/adpm/internal/pkgarchive"
+	"github.com/afterdarksys/adpm/internal/security"
 	"github.com/afterdarksys/adpm/internal/sign"
 	"github.com/afterdarksys/adpm/internal/state"
 )
@@ -36,6 +37,11 @@ import (
 // ADPM_DB, ADPM_PREFIX, configuration already exported into those variables,
 // then the user defaults.
 type Options struct {
+	policy         security.Policy
+	configs        *configPlan
+	unpacked       bool
+	configured     bool
+	checkpoint     func(string)
 	Root           string
 	TargetPlatform string
 	Chroot         bool
@@ -120,52 +126,58 @@ func Platform() (string, error) {
 }
 
 // Install extracts an .adpm archive and records it in the ledger.
-func (o Options) Install(archive string) error {
-	db, prefix, err := o.paths()
-	if err != nil {
-		return err
-	}
-	if o.Verify || o.VerifyRequired {
-		if err := o.verifyArchive(archive); err != nil {
-			return err
-		}
-	}
-	root, err := o.makeStage(db)
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(root)
-	if err := pkgarchive.ExtractAuto(archive, root); err != nil {
-		return err
-	}
-	return o.installTree(db, prefix, root, archive, "install")
-}
+func (o Options) Install(archive string) error { return o.installArchive(archive, "install") }
+func (o Options) Upgrade(archive string) error { return o.installArchive(archive, "upgrade") }
 
-// Upgrade snapshots the current install, replaces its files, and records upgrade.
-// A package that is not installed yet is recorded as install.
-func (o Options) Upgrade(archive string) error {
+func (o Options) installArchive(source, action string) error {
+	if err := o.loadPolicy(); err != nil {
+		return err
+	}
+	if o.policy.DenyLocal {
+		return fmt.Errorf("security policy denies local archive installs")
+	}
 	db, prefix, err := o.paths()
 	if err != nil {
 		return err
 	}
-	if o.Verify || o.VerifyRequired {
+	stage, err := o.makeStage(db)
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	archive := filepath.Join(stage, "package.adpm")
+	if err := copyFile(source, archive, 0600); err != nil {
+		return err
+	}
+	if o.Verify || o.VerifyRequired || o.policy.RequireSignatures {
+		for _, suffix := range []string{sign.SigSuffix, ".asc", ".sha256"} {
+			if err := copyFile(source+suffix, archive+suffix, 0600); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
 		if err := o.verifyArchive(archive); err != nil {
 			return err
 		}
 	}
-	root, err := o.makeStage(db)
-	if err != nil {
+	root := filepath.Join(stage, "tree")
+	if err := os.Mkdir(root, 0700); err != nil {
 		return err
 	}
-	defer os.RemoveAll(root)
 	if err := pkgarchive.ExtractAuto(archive, root); err != nil {
 		return err
 	}
-	return o.installTree(db, prefix, root, archive, "upgrade")
+	return o.installTree(db, prefix, root, archive, action, source)
 }
 
 // Rollback restores the snapshot taken by the last upgrade.
 func (o Options) Rollback(name string) error {
+	if err := o.loadPolicy(); err != nil {
+		return err
+	}
+	if o.policy.Version != 0 {
+		return fmt.Errorf("rollback snapshots cannot be revalidated under security policy; reinstall an approved archive")
+	}
+
 	db, prefix, err := o.paths()
 	if err != nil {
 		return err
@@ -225,71 +237,46 @@ func (o Options) Rollback(name string) error {
 	if err := validateRollbackPermissions(prefix, snapshot, restored, manifest); err != nil {
 		return err
 	}
-	fromVersion := ""
-	if current != nil {
-		if err := o.validateTargetRecord(prefix, current); err != nil {
+	for _, path := range files {
+		keep, err := preserveModifiedConfig(current, path)
+		if err != nil {
 			return err
 		}
-		fromVersion, _ = current["version"].(string)
-		if err := removeOwnedFiles(db, name, current); err != nil {
-			return err
+		if keep {
+			return fmt.Errorf("rollback would overwrite modified config %s; preserve or resolve it first", path)
 		}
 	}
-	for _, item := range manifest {
-		if err := restoreItem(item); err != nil {
+	return o.transaction(db, prefix, name, fmt.Sprint(restored["version"]), files, current, func() error {
+		fromVersion := ""
+		if current != nil {
+			if err := o.validateTargetRecord(prefix, current); err != nil {
+				return err
+			}
+			fromVersion, _ = current["version"].(string)
+			if err := removeOwnedFiles(db, name, current, o.checkpointAt); err != nil {
+				return err
+			}
+		}
+		for _, item := range manifest {
+			if err := restoreItem(item); err != nil {
+				return err
+			}
+			o.checkpointAt("rollback-file")
+		}
+		details := map[string]any{}
+		if fromVersion != "" {
+			details["from_version"] = fromVersion
+		}
+		if _, err := state.RecordInstall(db, restored, "rollback", details); err != nil {
 			return err
 		}
-	}
-	details := map[string]any{}
-	if fromVersion != "" {
-		details["from_version"] = fromVersion
-	}
-	if _, err := state.RecordInstall(db, restored, "rollback", details); err != nil {
-		return err
-	}
-	fmt.Fprintf(o.out(), "rolled %s back\n", name)
-	return nil
+		fmt.Fprintf(o.out(), "rolled %s back\n", name)
+		return nil
+	})
 }
 
 // Uninstall deletes files still owned by the package and appends remove.
-func (o Options) Uninstall(name string) error {
-	db, prefix, err := o.paths()
-	if err != nil {
-		return err
-	}
-	unlock, err := lockInstall(db)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	if err := o.prepareTarget(db, prefix); err != nil {
-		return err
-	}
-	if err := checkPending(db); err != nil {
-		return err
-	}
-	record, err := state.ReadInstalled(db, name)
-	if err != nil {
-		return err
-	}
-	if record == nil {
-		return fmt.Errorf("package is not installed: %s", name)
-	}
-	if err := o.validateTargetRecord(prefix, record); err != nil {
-		return err
-	}
-	if err := checkSystemChange(db, name, nil); err != nil {
-		return err
-	}
-	if err := removeOwnedFiles(db, name, record); err != nil {
-		return err
-	}
-	if _, err := state.RecordRemove(db, name, nil); err != nil {
-		return err
-	}
-	fmt.Fprintf(o.out(), "uninstalled %s\n", name)
-	return nil
-}
+func (o Options) Uninstall(name string) error { return o.Remove([]string{name}) }
 
 // List prints the current install ledger.
 func (o Options) List() error {
@@ -320,7 +307,7 @@ func (o Options) List() error {
 	return nil
 }
 
-func (o Options) installTree(db, prefix, root, archive, action string) error {
+func (o Options) installTree(db, prefix, root, archive, action string, sourceArchive ...string) error {
 	unlock, err := lockInstall(db)
 	if err != nil {
 		return err
@@ -373,8 +360,33 @@ func (o Options) installTree(db, prefix, root, archive, action string) error {
 			return fmt.Errorf("root installs require Python files staged in payload; wheel installation is not target-root safe")
 		}
 	}
+	o.configs, err = o.prepareConfigs(root, prefix, platform, meta, current)
+	if err != nil {
+		return err
+	}
+	for _, side := range o.configs.Sidecars {
+		for _, file := range files {
+			if side == file {
+				return fmt.Errorf("configuration proposal collides with payload: %s", side)
+			}
+		}
+	}
+	if err := state.CheckOwnership(db, name, o.configs.Sidecars); err != nil {
+		return err
+	}
+	if err := o.checkSecurityTree(root); err != nil {
+		return err
+	}
 	if err := o.validateHooks(root); err != nil {
 		return err
+	}
+	extra := append([]string{}, o.configs.Sidecars...)
+	if current != nil && action == "upgrade" {
+		snapshotPaths, err := rollbackSnapshotPaths(db, name, current)
+		if err != nil {
+			return err
+		}
+		extra = append(extra, snapshotPaths...)
 	}
 	return o.transaction(db, prefix, name, version, files, current, func() error {
 		if err := o.runHook(root, "PREINSTALL.sh", db, prefix, platform, name, version, action); err != nil {
@@ -384,24 +396,31 @@ func (o Options) installTree(db, prefix, root, archive, action string) error {
 			if err := snapshotInstall(db, name, current); err != nil {
 				return err
 			}
-			if err := removeOwnedFiles(db, name, current); err != nil {
+			if err := removeOwnedFiles(db, name, current, o.checkpointAt); err != nil {
 				return err
 			}
 		}
 		fmt.Fprintf(o.out(), "installing %s %s for %s into %s\n", name, version, platform, prefix)
-		return o.applyAndRecord(db, prefix, root, archive, platform, meta, name, version, files, action)
-	})
+		return o.applyAndRecord(db, prefix, root, archive, platform, meta, name, version, files, action, sourceArchive...)
+	}, extra...)
 }
 
 func (o Options) applyAndRecord(db, prefix, root, archive, platform string, meta map[string]any, name, version string, files []string, action string, sourceArchive ...string) error {
-	if err := o.copyPlatformFiles(root, prefix, platform); err != nil {
-		return err
+	if !o.unpacked {
+		if err := o.copyPlatformFiles(root, prefix, platform); err != nil {
+			return err
+		}
+		if err := o.applyConfigs(); err != nil {
+			return err
+		}
 	}
 	if err := installWheels(root); err != nil {
 		return err
 	}
-	if err := o.runHook(root, "POSTINSTALL.sh", db, prefix, platform, name, version, action); err != nil {
-		return err
+	if !o.configured {
+		if err := o.runHook(root, "POSTINSTALL.sh", db, prefix, platform, name, version, action); err != nil {
+			return err
+		}
 	}
 
 	permissionBaseline, err := capturePermissions(prefix, files)
@@ -419,6 +438,9 @@ func (o Options) applyAndRecord(db, prefix, root, archive, platform string, meta
 	sourceFormat, _ := meta["source_format"].(string)
 	if sourceFormat == "" {
 		sourceFormat = "adpm"
+	}
+	if o.configs != nil {
+		meta["config_baselines"] = o.configs.Baselines
 	}
 	origin := archive
 	if len(sourceArchive) > 0 {
@@ -441,7 +463,14 @@ func (o Options) applyAndRecord(db, prefix, root, archive, platform string, meta
 		"archive_sha256":     sum,
 		"source_format":      sourceFormat,
 		"provenance":         provenance,
+		"advisory":           meta["advisory"],
+		"sbom":               meta["sbom"],
+		"elf_dependencies":   meta["elf_dependencies"],
+		"arch_package":       meta["arch_package"],
 		"dependencies":       meta["dependencies"],
+		"config_files":       meta["config_files"],
+		"config_baselines":   meta["config_baselines"],
+		"replaces":           meta["replaces"],
 		"provides":           meta["provides"],
 		"conflicts":          meta["conflicts"],
 		"build_dependencies": meta["build_dependencies"],
@@ -647,6 +676,11 @@ func (o Options) copyPlatformFiles(root, prefix, platform string) error {
 		if err != nil {
 			return err
 		}
+		if o.configs != nil {
+			if _, ok := o.configs.Changes[dest]; ok {
+				return nil
+			}
+		}
 		return copyFile(path, dest, info.Mode().Perm())
 	})
 }
@@ -721,6 +755,11 @@ func installWheels(root string) error {
 }
 
 func (o Options) verifyArchive(archive string) error {
+	if o.policy.RequireSignatures {
+		_, err := sign.Verify(archive, "", sign.SystemTrustDirs(""), time.Now())
+		return err
+	}
+
 	if err := verifyChecksum(archive, o.VerifyRequired); err != nil {
 		return err
 	}
@@ -728,6 +767,10 @@ func (o Options) verifyArchive(archive string) error {
 }
 
 func (o Options) trustDirs() ([]string, error) {
+	if o.policy.Version != 0 {
+		return sign.SystemTrustDirs(""), nil
+	}
+
 	if o.TrustDirs != nil {
 		return o.TrustDirs, nil
 	}
@@ -867,7 +910,7 @@ func fileSHA256(path string) (string, error) {
 	return hex.EncodeToString(digest.Sum(nil)), nil
 }
 
-func removeOwnedFiles(db, name string, record map[string]any) error {
+func removeOwnedFiles(db, name string, record map[string]any, checkpoint ...func(string)) error {
 	files, err := stringList(record["files"])
 	if err != nil {
 		return err
@@ -880,6 +923,13 @@ func removeOwnedFiles(db, name string, record map[string]any) error {
 	for _, path := range files {
 		owner, _ := owners[path].(map[string]any)
 		if owner != nil && owner["package"] != name {
+			continue
+		}
+		keep, err := preserveModifiedConfig(record, path)
+		if err != nil {
+			return err
+		}
+		if keep {
 			continue
 		}
 		info, err := os.Lstat(path)
@@ -895,6 +945,10 @@ func removeOwnedFiles(db, name string, record map[string]any) error {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return err
 		}
+		if len(checkpoint) > 0 {
+			checkpoint[0]("remove-file")
+		}
+
 	}
 	return nil
 }
@@ -909,6 +963,12 @@ type snapshotItem struct {
 }
 
 func snapshotInstall(db, name string, record map[string]any) error {
+	var err error
+	record, err = configSnapshotRecord(record)
+	if err != nil {
+		return err
+	}
+
 	snapshot := filepath.Join(db, "rollback", name)
 	if err := os.RemoveAll(snapshot); err != nil {
 		return err
@@ -1191,4 +1251,10 @@ func stringList(value any) ([]string, error) {
 
 func installedAt() string {
 	return time.Now().UTC().Truncate(time.Second).Format("2006-01-02T15:04:05Z")
+}
+
+func (o Options) checkpointAt(phase string) {
+	if o.checkpoint != nil {
+		o.checkpoint(phase)
+	}
 }

@@ -72,7 +72,7 @@ func TestInstalledDependentsAndProviders(t *testing.T) {
 }
 func TestCycleAndMissing(t *testing.T) {
 	_, err := Solve([]Package{pkg("a", "1", dep("b", "*")), pkg("b", "1", dep("a", "*"))}, []Requirement{dep("a", "*")})
-	if err == nil || !strings.Contains(err.Error(), "cycle") {
+	if err != nil {
 		t.Fatalf("%v", err)
 	}
 	_, err = Solve([]Package{pkg("a", "1", Requirement{Name: "absent", Constraint: ">=2", From: "a@1"})}, []Requirement{dep("a", "*")})
@@ -89,9 +89,34 @@ func TestMalformedMetadata(t *testing.T) {
 	}
 }
 
-func TestBacktracksAroundCycle(t *testing.T) {
+func TestPrefersNewestRuntimeCycle(t *testing.T) {
 	plan, err := Solve([]Package{pkg("a", "2", dep("b", "*")), pkg("a", "1"), pkg("b", "1", dep("a", "*"))}, []Requirement{dep("a", "*")})
-	if err != nil || len(plan) != 1 || plan[0].Version != "1" {
+	if err != nil || len(plan) != 2 || plan[len(plan)-1].Version != "2" {
 		t.Fatalf("%v %v", plan, err)
+	}
+}
+
+func TestReplacementIsVersionScopedAndPreservesDependents(t *testing.T) {
+	old := pkg("old", "1")
+	old.Installed = true
+	replacement := pkg("new", "1")
+	replacement.Replaces = []Requirement{dep("old", "<2")}
+	plan, err := Solve([]Package{old, replacement}, []Requirement{dep("new", "*")})
+	if err != nil || len(plan) != 1 || plan[0].Name != "new" {
+		t.Fatalf("%v %v", plan, err)
+	}
+	app := pkg("app", "1", dep("old", "*"))
+	app.Installed = true
+	if _, err := Solve([]Package{old, app, replacement}, []Requirement{dep("new", "*")}); err == nil {
+		t.Fatal("replacement broke dependent")
+	}
+	replacement.Provides = map[string]string{"old": "1"}
+	if plan, err := Solve([]Package{old, app, replacement}, []Requirement{dep("new", "*")}); err != nil || len(plan) != 2 {
+		t.Fatalf("%v %v", plan, err)
+	}
+	old.Version = "2"
+	plan, err = Solve([]Package{old, replacement}, []Requirement{dep("new", "*")})
+	if err != nil || len(plan) != 2 {
+		t.Fatalf("version scope ignored: %v %v", plan, err)
 	}
 }

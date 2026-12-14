@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/afterdarksys/adpm/internal/config"
+	"github.com/afterdarksys/adpm/internal/repository"
 )
 
 const (
@@ -70,13 +71,29 @@ func Check(ctx context.Context, repos []config.Repository, installed map[string]
 	if client == nil {
 		client = DefaultClient()
 	}
+	return check(ctx, repos, installed, func(repo config.Repository) ([]byte, error) { return readRepository(ctx, client, repo) })
+}
+
+// CheckAuthenticated shares the install catalog authentication and replay cache.
+func CheckAuthenticated(ctx context.Context, repos []config.Repository, installed map[string]string, client repository.Client, denyLocal bool) ([]Report, error) {
+	return check(ctx, repos, installed, func(repo config.Repository) ([]byte, error) {
+		if repo.Path != "" {
+			if denyLocal {
+				return nil, fmt.Errorf("security policy denies local repositories")
+			}
+			return readLocal(repo.Path)
+		}
+		return client.Catalog(ctx, repo.URL)
+	})
+}
+func check(ctx context.Context, repos []config.Repository, installed map[string]string, read func(config.Repository) ([]byte, error)) ([]Report, error) {
 	var reports []Report
 	var failed []error
 	for _, repo := range repos {
 		if err := ctx.Err(); err != nil {
 			return reports, err
 		}
-		body, err := readRepository(ctx, client, repo)
+		body, err := read(repo)
 		if err != nil {
 			failed = append(failed, fmt.Errorf("%s: %w", repo.Name, err))
 			continue

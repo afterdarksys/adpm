@@ -14,8 +14,10 @@
   - [x] Tests for tampering, interrupted downloads, redirects, cache integrity, and offline dependency installs
 - [ ] Replayable lockfiles and historical system rollback
 - [ ] Build scheduling and compiler bootstrap stages
-- [ ] Automatic ELF ABI/provider and interpreter dependency metadata
-- [ ] Cycle-aware configure phases, replacements, and distro-scale solver benchmarks
+- [x] Optional ELF SONAME/provider and interpreter dependency metadata
+- [ ] ELF symbol-version constraints and complete loader/ABI validation
+- [x] Runtime-cycle unpack/configure phases and explicit version-scoped replacements
+- [ ] Pre-dependency scheduling and distro-scale solver benchmarks
 
 ## Core Features
 - [x] Multi-platform merge tool to combine separate platform builds into single .adpm
@@ -26,8 +28,8 @@
 - [x] File ownership query (`adpm owns`), equivalent to `rpm -qf`
 
 ## Repository & Distribution
-- [ ] Per-repository signing-key scopes and monotonic catalog replay protection
-- [ ] Authenticate `adpm update` catalogs using the remote install trust/cache policy
+- [x] Per-repository signing-key scopes and monotonic catalog replay protection
+- [x] Authenticate `adpm update` catalogs using the remote install trust/cache policy
 - [ ] Central package repository
 - [ ] Auto-build farm for all supported platforms
 - [x] Package search and discovery tools for local catalogs
@@ -64,3 +66,25 @@
 - [x] Package validation and inspection tools
 - [x] Archive round-trip and traversal-security unit tests
 - [x] Portable and native conversion-matrix tests
+
+## Security policy milestone
+- [x] Independent root-owned install policy with mandatory Ed25519 signatures, scans, hook denial, and local-source denial
+- [x] Repository signing-key scopes and versioned catalog replay protection
+- [x] Authenticated CLI update checks sharing the install catalog client
+- [x] Explicit scanner findings, unknown coverage, and operational failure outcomes
+- [ ] Hook isolation backend and declarative privileged operations
+- [ ] Per-package namespace/source binding and delegated signing roles
+- [ ] Vulnerability severity rules, expiring exceptions, and scanner database freshness policy
+- [ ] Complete bundled-component inventory and installed-package rescanning
+- [ ] Provenance enforcement and signed installation receipts
+
+## Maintenance and advisory reporting milestone
+- [x] Declared configuration files with conservative three-way merging and retained conflict proposals
+- [x] Recoverable package-set removal and per-package rollback
+- [x] Preserve existing rollback snapshots on failed upgrades
+- [x] Process-interruption recovery tests and repeatable prepared-root burn-in runner
+- [x] `adpm security` with installed/SBOM identity matching, OSV and Arch sources, and CISA KEV enrichment
+- [x] Native Debian/Ubuntu, conservative Rocky/AlmaLinux, and Arch advisory inventory
+- [x] Explicit unknown coverage and organization-supplied zero-day confirmations
+- [ ] Full RHEL product-stream, split-RPM, macOS, and Windows native advisory adapters
+- [ ] Full OS provisioning after package-management burn-in

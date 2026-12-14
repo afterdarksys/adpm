@@ -8,6 +8,12 @@ A lightweight package manager for bundling complex dependencies (especially C li
 For distro bootstrapping, the Go CLI also resolves binary package dependencies from
 local or authenticated HTTPS catalogs and installs the selected set transactionally into a target root.
 See [dependency resolution](specs/dependency-resolution.md) for usage and current limits.
+See [security policy](specs/security-policy.md) for mandatory install controls,
+repository key scopes, catalog replay protection, and vulnerability scanning.
+See [package maintenance](specs/package-maintenance.md) for configuration merges,
+replacements, runtime dependency cycles, ELF dependencies, and recoverable removal.
+See [installed security advisories](specs/security-advisories.md) for OSV, CISA KEV,
+native inventories, and source-confirmed zero-day reporting.
 See [remote repositories](specs/remote-repositories.md) for catalog signing,
 HTTPS downloads, verified caching, and offline installs.
 
@@ -380,9 +386,29 @@ successful installation. Recovery appends a history event; history is not erased
 This is recovery of ADPM-managed files, not a whole-filesystem snapshot: arbitrary
 hook-created files, account/service changes, Python pip effects in prefix mode,
 and other external side effects are not undone or automatically owned/uninstalled.
-Use idempotent hooks. Uninstall and explicit rollback are serialized but do not
-yet have their own recovery transactions. Disk partitioning, bootloader setup,
+Use idempotent hooks. Removal and explicit per-package rollback also use recovery
+transactions. Failed direct upgrades preserve the previous rollback snapshot. Disk partitioning, bootloader setup,
 and boot validation remain OS-installer work beyond package installation.
+
+## Package Maintenance and Security Reports
+
+```bash
+adpm build --name service --version 1 --payload ./rootfs --no-hooks \
+  --config-file etc/service.conf --platform linux-x86_64 --elf-dependencies
+adpm install service --repo ./repository --root ./container-root
+adpm remove service helper --root ./container-root
+adpm security --show-all
+adpm security --native --show-affected --json
+adpm security --show-exploited
+adpm security --show-0day --zero-day-feed https://security.example.com/zero-days.json
+```
+
+Configuration conflicts retain local bytes and create `.adpmnew` proposals.
+Resolved transactions support explicit version-scoped replacements and unpack
+runtime dependency cycles before configuration hooks. Advisory checks use exact
+upstream identities and expose unknown coverage; KEV membership is not interpreted
+as zero-day status. Native inventory support varies by distribution. See the linked
+maintenance and advisory specifications for limits and burn-in instructions.
 
 ## Configuration and Automation
 
@@ -427,8 +453,7 @@ checks.
 
 `repositories` is where `adpm update` looks for an `index.json` catalog.
 Resolved installs can select the same entries with `adpm install NAME --repo @NAME`.
-Remote installs require expiring Ed25519 catalog signatures; `adpm update` remains
-a separate version-reporting path and does not authenticate those signatures.
+Remote installs require expiring Ed25519 catalog signatures; `adpm update` uses the same authenticated remote catalog client as installs.
 `trusted_key_dir` adds Ed25519 public keys. `/etc/adpm/keys` and
 `~/.adpm/keys` are always part of the user trust set. `defaults` sets flag
 values for a command (`install.verify`, `sign.key`) unless the flag is passed

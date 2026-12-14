@@ -159,15 +159,20 @@ func (o Options) transaction(db, prefix, name, version string, files []string, c
 	if err := syncJSON(filepath.Join(dir, "journal.json"), j); err != nil {
 		return err
 	}
+	o.checkpointAt("journal")
 	if err := apply(); err != nil {
 		if restoreErr := restoreJournal(db, j); restoreErr != nil {
 			return errors.Join(err, fmt.Errorf("recovery incomplete; journal retained: %w", restoreErr))
 		}
 		return fmt.Errorf("%w (managed files and ledger restored; external hook effects are not reversible)", err)
 	}
+	if err := syncManaged(db, prefix, paths); err != nil {
+		return fmt.Errorf("managed changes could not be flushed; recovery journal retained: %w", err)
+	}
 	if err := syncJSON(filepath.Join(dir, "committed.json"), true); err != nil {
 		return fmt.Errorf("commit marker failed; recovery journal retained: %w", err)
 	}
+	o.checkpointAt("committed")
 	return finishTransaction(db)
 }
 
@@ -192,6 +197,13 @@ func restoreJournal(db string, j journal) error {
 	for _, dir := range j.Directories {
 		_ = os.Remove(dir)
 	} // Only empty directories.
+	paths := make([]string, 0, len(j.Items))
+	for _, item := range j.Items {
+		paths = append(paths, item.Target)
+	}
+	if err := syncManaged(db, j.Prefix, paths); err != nil {
+		return err
+	}
 	if _, err := state.AppendEvent(db, "recover", j.Name, j.Version, nil); err != nil {
 		return err
 	}
