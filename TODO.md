@@ -1,6 +1,8 @@
 # TODO
 
 ## Distro Package Management
+- [x] Arch XZ/Zstandard package conversion with native metadata/script preservation and pacman inventory/configuration tracking
+- [x] Native RPM inventory, configuration drift and orphan tracking, update checks, polling, and explicit backed-up configuration acceptance
 - [x] Offline catalog resolution with backtracking, version ranges, providers, and conflicts
 - [x] Multi-package install plans and recoverable managed-file transactions
 - [x] Persist dependency metadata and protect dependents during lifecycle operations

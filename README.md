@@ -22,18 +22,53 @@ The public executable is `adpm` and every operation follows `adpm <command> [opt
 
 ## Package Conversion
 
-`adpm convert` reads and writes RPM, DEB, TGZ, BPM, ADPM, raw CPIO,
+`adpm convert` reads and writes RPM, DEB, Arch (`.pkg.tar.xz` and
+`.pkg.tar.zst`), TGZ, BPM, ADPM, raw CPIO,
 gzip CPIO, and bzip2 CPIO. `tar.gz` is accepted as an alias for `tgz`.
 
 ```bash
 adpm convert app.rpm --inpkg rpm --outpkg adpm --output dist/
 adpm convert app.adpm --inpkg adpm --outpkg deb --output dist/
 adpm convert payload.cpio.gz --inpkg cpio.gz --outpkg tgz --output payload.tgz
+adpm convert app.pkg.tar.xz --inpkg arch --outpkg adpm --output dist/
+adpm convert app.adpm --inpkg adpm --outpkg arch.xz --output dist/
+adpm convert app.adpm --inpkg adpm --outpkg arch.zst --output dist/
 ```
 
 RPM input requires `rpm2cpio`; RPM and DEB output require `fpm`. BPM has
 no universal archive standard, so input is detected as tar or CPIO and ADPM
 emits BPM as gzip-compressed SVR4 `newc` CPIO.
+
+Arch input detects compression from the archive bytes. `arch`, `pacman`,
+`arch.xz`, `arch.zst`, `pkg.tar.xz`, and `pkg.tar.zst` are accepted format names;
+`--outpkg arch` defaults to Zstandard. Reading/writing these formats requires
+`xz` or `zstd`; Arch output also requires `bsdtar` to generate `.MTREE`.
+Output names include architecture and `pkgrel`. Generic input without a release
+gets `-1`. Use `--arch linux-x86_64` (or another Linux target) for generic input
+on a non-Linux conversion host. Conversion does not recompile binaries.
+
+Arch input uses `.PKGINFO` for identity, architecture, dependencies, optional
+dependencies, provides/conflicts/replacements, and backup declarations. These
+native declarations, `.INSTALL`, and the original `.BUILDINFO` are retained in
+ADPM's `arch_package` metadata, outside the installed payload. Converting back
+to Arch restores the declarations and install script, and regenerates manifests
+and conversion build information. Package signatures are not carried across:
+converted packages have new bytes and must be signed separately if required.
+
+**Conversion is not automatic lifecycle migration.** ADPM does not enforce
+retained Arch dependency constraints, apply pacman's backup rules, or execute
+retained `.INSTALL` functions when installing an ADPM archive. Review and port
+these declarations before using the converted package as an ADPM replacement.
+Installing the native Arch output through pacman uses native dependencies,
+scripts, and backup handling. Simple ADPM dependency constraints can be emitted
+as Arch dependencies; unsupported compound constraints are rejected.
+
+Arch epochs and arbitrary native version strings remain in the retained metadata.
+When an Arch version is incompatible with ADPM's resolver, conversion to ADPM
+requires an explicit `--version` mapping. A subsequent conversion back to Arch
+uses the retained native identity unless overridden again. An `any` package is
+staged for a Linux platform when converted to ADPM; select it with `--arch` when
+needed. Native Arch output retains `any` unless overridden.
 
 Platform packages can be combined without rebuilding:
 
@@ -98,6 +133,126 @@ tests/run.sh
 ```
 
 ## Lifecycle State and Ownership
+
+### Native RPM inventory and migration
+
+ADPM can observe the host RPM database alongside its own packages. This gives
+you a native inventory and configuration drift report while migrating to ADPM.
+
+```bash
+adpm rpm sync                       # Record installed RPMs and inspect configs
+adpm rpm sync --updates              # Also query DNF/YUM for available updates
+adpm rpm sync --updates --watch 5m   # Keep observing external package changes
+adpm rpm status --json               # Export the last snapshot for migration
+adpm rpm install nginx              # Native DNF/YUM install, then synchronize
+adpm rpm upgrade nginx              # Native upgrade, then synchronize
+adpm rpm remove nginx               # Native removal, then synchronize
+```
+
+Native operations retain DNF/YUM's confirmation prompts; `--yes` passes `-y`.
+Run them with the privileges required by the native package manager. Use the
+same explicit `--db /path/to/state` when switching between users or using sudo.
+Watch mode is foreground polling, stops on SIGINT/SIGTERM, and can be run under
+your service manager. It reports errors and retries on the next interval. It
+does not install a background service. Changes between polls that leave the
+same final state cannot be reconstructed.
+
+Snapshots live in `$ADPM_DB/rpm/snapshot.json` (the usual ADPM database default
+applies). RPM epoch, version, release, architecture, and multiple installed
+versions are preserved. The first observation reports packages as discovered;
+later observations report installs, removals, and version/install-time changes.
+Each snapshot contains the changes since the previous observation, rather than
+an accumulated transaction history. ADPM's managed-file ownership ledger remains
+separate: observing a native package does not adopt or convert it. Plan removal
+and replacement explicitly when migrating overlapping files.
+
+Configuration inspection reads RPM-marked config files, compares content with
+the packaged digest, and reports missing, modified, unreadable, or unverifiable
+files plus `.rpmnew` and `.rpmsave` companions. Previously observed configuration
+paths remain tracked after removal while files or companions remain. It cannot
+discover leftovers from packages removed before the first observation. Symlinks
+and nonregular files are reported as unreadable; files over 16 MiB are not read.
+This is a content audit, not a permissions, ACL, or service validation audit.
+
+Review a vendor configuration before explicitly accepting it:
+
+```bash
+adpm rpm sync --db /var/lib/adpm
+diff -u /etc/example.conf /etc/example.conf.rpmnew
+sudo adpm rpm accept-config /etc/example.conf --db /var/lib/adpm
+```
+
+Acceptance replaces the entire current file; it does not merge local edits.
+The current file and `.rpmnew` must match the reviewed snapshot and the path
+must still have one matching RPM owner. ADPM creates a private
+`.adpm-backup-*` sibling first, retains the live inode's permissions, ownership,
+ACLs and labels, and refreshes the snapshot. The `.rpmnew` is retained for review.
+Stop concurrent package transactions/configuration writers before acceptance:
+the in-place write preserves metadata but is not crash-atomic. A failed write
+attempts to restore the backup. Missing files, symlinks, and multiply linked
+files require manual resolution. No configuration is automatically overwritten.
+
+Update checks use native DNF/YUM decisions, including their dependency and
+repository policies; ADPM does not compare RPM versions as semantic versions.
+Checks may refresh repository caches and require network access. A repository
+failure is reported as an error, never as “up to date”; the successfully read
+inventory is still saved. A failed or changing RPM query preserves the previous
+snapshot. `rpm status` is a cached observation; use `rpm sync` for fresh data.
+
+The optional real-RPM integration test is `tests/rpm_integration.sh`. Run it
+only in a disposable RPM-based container with `rpm-build`, Python 3, and a Linux
+ADPM binary, setting `ADPM_RPM_TEST_CONTAINER=1` and `ADPM_BIN` to that binary.
+
+### Native Arch inventory and migration
+
+```bash
+adpm pacman sync                         # Observe installed packages and configs
+adpm pacman sync --updates               # Check repository updates safely
+adpm pacman sync --updates --watch 5m     # Foreground polling
+adpm pacman status --json                # Export the most recent observation
+adpm pacman install nginx                # pacman -Syu nginx (includes full upgrade)
+adpm pacman install-file ./app.pkg.tar.xz # pacman -U for a local package
+adpm pacman upgrade                      # Full system upgrade, no package argument
+adpm pacman remove nginx                 # Native removal with state refresh
+adpm pacman accept-config /etc/example.conf
+```
+
+`adpm arch` is an alias for `adpm pacman`. Operations preserve pacman's prompts;
+`--yes` passes `--noconfirm`. The install and upgrade commands explicitly perform
+full-system upgrades rather than creating partial Arch upgrades. The Starlark
+`sys.packages` API also detects pacman: `upgrade()` requires no package name,
+and `update()` uses `checkupdates` rather than refreshing the live sync database.
+
+The observer reads the installed database and root configured by `pacman-conf`.
+It tracks full versions, architecture, installation time, and config paths from
+pacman's backup records. `.pacnew`, `.pacsave`, and previously observed leftover
+configs remain visible during migration. Missing vendor checksums are reported
+as unverifiable. Transaction locks, corrupt records, and changes during a scan
+prevent replacing the previous snapshot. Snapshots are separate from both RPM
+and ADPM ownership state, under `$ADPM_DB/pacman/snapshot.json`. Use a separate
+ADPM database when switching native roots/databases.
+
+`--updates` requires `checkupdates` from `pacman-contrib` and its `fakeroot`
+runtime dependency. It uses a separate
+temporary repository database, handles “no updates” separately from failures,
+and does not update the system's repository database. It covers configured
+repositories, not AUR updates. Native database/version semantics are retained;
+the observer does not compare these versions as SemVer. See the
+[checkupdates manual](https://man.archlinux.org/man/checkupdates.8.en).
+
+Review a `.pacnew` against its current file after syncing, then explicitly use
+`accept-config` with the same `--db` under the needed privileges. It replaces the
+entire file, creates a private `.adpm-backup-*`, retains the vendor companion,
+and uses the same stale-file checks and in-place write limits as RPM acceptance.
+It does not merge local edits. No background service is installed, no packages
+are automatically adopted, and no config files are automatically overwritten.
+
+The optional `tests/arch_integration.sh` exercises both archive formats, native
+install scripts, pacman verification, upgrades, and config acceptance/removal.
+Run it only in a disposable Arch container with Python 3 and a Linux ADPM binary,
+setting `ADPM_ARCH_TEST_CONTAINER=1` and `ADPM_BIN` as needed.
+
+### ADPM-managed packages
 
 ADPM keeps current installations, durable lifecycle history, build records, and
 file ownership under `${ADPM_DB:-~/.local/share/adpm}`. Builds capture source

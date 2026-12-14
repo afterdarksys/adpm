@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"compress/bzip2"
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"github.com/afterdarksys/adpm/internal/permissions"
 	"io"
@@ -87,21 +88,25 @@ func OpenPayload(path string) (io.ReadCloser, error) {
 }
 
 // ExtractAuto safely extracts a tar or SVR4 newc CPIO payload.
-func ExtractAuto(path, dest string) error {
+func ExtractAuto(path, dest string) (err error) {
 	r, err := OpenPayload(path)
 	if err != nil {
 		return err
 	}
-	defer r.Close()
+	defer func() { err = errors.Join(err, r.Close()) }()
 	br := bufio.NewReader(r)
 	magic, _ := br.Peek(6)
 	if string(magic) == "070701" || string(magic) == "070702" {
-		return extractCPIO(br, dest)
+		err = extractCPIO(br, dest)
+	} else if string(magic) == "070707" {
+		err = extractODC(br, dest)
+	} else {
+		err = extractTar(br, dest)
 	}
-	if string(magic) == "070707" {
-		return extractODC(br, dest)
+	if err == nil {
+		_, err = io.Copy(io.Discard, br)
 	}
-	return extractTar(br, dest)
+	return err
 }
 
 func safeTarget(root, name string) (string, error) {
@@ -141,6 +146,7 @@ func validateLink(root, name, link string) error {
 
 func extractTar(r io.Reader, dest string) error {
 	tr := tar.NewReader(r)
+	regular := map[string]bool{}
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
@@ -183,12 +189,24 @@ func extractTar(r io.Reader, dest string) error {
 			if err = os.MkdirAll(filepath.Dir(target), 0755); err == nil {
 				err = os.Symlink(h.Linkname, target)
 			}
+		case tar.TypeLink:
+			source, e := safeTarget(dest, h.Linkname)
+			if e != nil {
+				return e
+			}
+			if !regular[source] {
+				return fmt.Errorf("hard link %s must reference an earlier regular archive member", h.Name)
+			}
+			if err = os.MkdirAll(filepath.Dir(target), 0755); err == nil {
+				err = os.Link(source, target)
+			}
 		default:
 			return fmt.Errorf("unsupported archive file type on %s", h.Name)
 		}
 		if err != nil {
 			return fmt.Errorf("extract %s: %w", h.Name, err)
 		}
+		regular[target] = h.Typeflag == tar.TypeReg || h.Typeflag == tar.TypeRegA || h.Typeflag == tar.TypeLink
 	}
 }
 
@@ -378,14 +396,44 @@ func extractCPIO(r io.Reader, dest string) error {
 
 // WriteTarGz creates a deterministic gzip-compressed tar archive.
 func WriteTarGz(root, output string) error {
+	return writeTar(root, output, true)
+}
+
+// WriteTarCompressed emits a tar archive using xz or zstd compression.
+func WriteTarCompressed(root, output, compression string) error {
+	if compression != "xz" && compression != "zstd" {
+		return fmt.Errorf("unsupported tar compression %q", compression)
+	}
+	f, err := os.CreateTemp("", "adpm-tar-*")
+	if err != nil {
+		return err
+	}
+	path := f.Name()
+	f.Close()
+	defer os.Remove(path)
+	if err := writeTar(root, path, false); err != nil {
+		return err
+	}
+	if compression == "xz" {
+		return compressExternal(path, output, "xz", "-c")
+	}
+	return compressExternal(path, output, "zstd", "-q", "-c")
+}
+
+func writeTar(root, output string, compressed bool) error {
 	f, err := os.Create(output)
 	if err != nil {
 		return err
 	}
-	gz := gzip.NewWriter(f)
-	gz.Name = ""
-	gz.ModTime = time.Unix(0, 0)
-	tw := tar.NewWriter(gz)
+	var gz *gzip.Writer
+	var destination io.Writer = f
+	if compressed {
+		gz = gzip.NewWriter(f)
+		gz.Name = ""
+		gz.ModTime = time.Unix(0, 0)
+		destination = gz
+	}
+	tw := tar.NewWriter(destination)
 	err = walkSorted(root, func(path, name string, info os.FileInfo) error {
 		if err := permissions.Check(name, info.Mode()); err != nil {
 			return err
@@ -399,6 +447,9 @@ func WriteTarGz(root, output string) error {
 			return err
 		}
 		h.Name = filepath.ToSlash(name)
+		if info.IsDir() {
+			h.Name += "/"
+		}
 		h.ModTime = time.Unix(0, 0)
 		if err := tw.WriteHeader(h); err != nil {
 			return err
@@ -417,8 +468,10 @@ func WriteTarGz(root, output string) error {
 	if closeErr := tw.Close(); err == nil {
 		err = closeErr
 	}
-	if closeErr := gz.Close(); err == nil {
-		err = closeErr
+	if gz != nil {
+		if closeErr := gz.Close(); err == nil {
+			err = closeErr
+		}
 	}
 	if closeErr := f.Close(); err == nil {
 		err = closeErr

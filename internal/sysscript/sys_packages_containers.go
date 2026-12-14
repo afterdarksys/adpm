@@ -9,7 +9,7 @@ import (
 )
 
 // =============================================================================
-// sys.packages — real implementation (auto-detects apt/dnf/yum/brew/apk)
+// sys.packages — real implementation (auto-detects apt/dnf/yum/pacman/brew/apk)
 //
 //   sys.packages.install(name)   → {success, output, error}
 //   sys.packages.remove(name)    → {success, output, error}
@@ -17,7 +17,7 @@ import (
 //   sys.packages.upgrade(name="")→ {success, output, error}
 //   sys.packages.list()          → list of {name, version}
 //   sys.packages.search(name)    → list of {name, version, description}
-//   sys.packages.backend()       → string (apt|dnf|yum|brew|apk|unknown)
+//   sys.packages.backend()       → string (apt|dnf|yum|pacman|brew|apk|unknown)
 //
 // All mutating ops require AllowExec.
 // =============================================================================
@@ -66,6 +66,15 @@ func detectPkgBackend() *pkgBackend {
 			upgrade: []string{"yum", "update", "-y"},
 			list:    []string{"yum", "list", "installed"},
 			search:  []string{"yum", "search"},
+		}},
+		{"pacman", pkgBackend{
+			name:    "pacman",
+			install: []string{"pacman", "-Syu", "--noconfirm", "--"},
+			remove:  []string{"pacman", "-R", "--noconfirm", "--"},
+			update:  []string{"checkupdates", "--nocolor"},
+			upgrade: []string{"pacman", "-Syu", "--noconfirm"},
+			list:    []string{"pacman", "-Q"},
+			search:  []string{"pacman", "-Ss", "--color", "never", "--"},
 		}},
 		{"brew", pkgBackend{
 			name:    "brew",
@@ -137,6 +146,23 @@ func (engine *Engine) packagesUpdate(thread *starlark.Thread, b *starlark.Builti
 	if pkg.name == "unknown" {
 		return execErrResult("no supported package manager found")
 	}
+	if pkg.name == "pacman" {
+		// checkupdates refreshes a separate database. Never perform -Sy alone.
+		cmd := exec.Command(pkg.update[0], pkg.update[1:]...)
+		out, err := cmd.CombinedOutput()
+		if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 2 {
+			err = nil
+		}
+		d := starlark.NewDict(3)
+		d.SetKey(starlark.String("success"), starlark.Bool(err == nil))
+		d.SetKey(starlark.String("output"), starlark.String(string(out)))
+		message := ""
+		if err != nil {
+			message = err.Error()
+		}
+		d.SetKey(starlark.String("error"), starlark.String(message))
+		return d, nil
+	}
 	return execResultWithEnv(pkg.update, pkg.env)
 }
 
@@ -151,6 +177,9 @@ func (engine *Engine) packagesUpgrade(thread *starlark.Thread, b *starlark.Built
 	pkg := detectPkgBackend()
 	if pkg.name == "unknown" || pkg.upgrade == nil {
 		return execErrResult("upgrade not supported on this backend")
+	}
+	if pkg.name == "pacman" && name != "" {
+		return execErrResult("pacman upgrades must cover the complete system; call packages.upgrade() without a name")
 	}
 	cmd := pkg.upgrade
 	if name != "" {
@@ -203,6 +232,34 @@ func (engine *Engine) packagesSearch(thread *starlark.Thread, b *starlark.Builti
 		return starlark.NewList(nil), nil
 	}
 	var results []starlark.Value
+	if pkg.name == "pacman" {
+		var pending *starlark.Dict
+		for _, line := range strings.Split(string(out), "\n") {
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+			if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
+				if pending != nil {
+					pending.SetKey(starlark.String("description"), starlark.String(strings.TrimSpace(line)))
+				}
+				continue
+			}
+			fields := strings.Fields(line)
+			if len(fields) < 2 {
+				continue
+			}
+			_, name, ok := strings.Cut(fields[0], "/")
+			if !ok {
+				continue
+			}
+			pending = starlark.NewDict(3)
+			pending.SetKey(starlark.String("name"), starlark.String(name))
+			pending.SetKey(starlark.String("version"), starlark.String(fields[1]))
+			pending.SetKey(starlark.String("description"), starlark.String(""))
+			results = append(results, pending)
+		}
+		return starlark.NewList(results), nil
+	}
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {

@@ -14,7 +14,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/afterdarksys/adpm/internal/archpkg"
 	"github.com/afterdarksys/adpm/internal/pkgarchive"
+	"github.com/afterdarksys/adpm/internal/resolve"
 )
 
 type ConversionOptions struct {
@@ -32,6 +34,8 @@ type metadata struct {
 	Dependencies map[string]interface{} `json:"dependencies"`
 	Install      map[string]interface{} `json:"install"`
 	Provenance   map[string]interface{} `json:"provenance,omitempty"`
+	Arch         *archpkg.Metadata      `json:"arch_package,omitempty"`
+	OutputArch   string                 `json:"-"`
 }
 
 var aliases = map[string]string{
@@ -39,10 +43,12 @@ var aliases = map[string]string{
 	"cpio": "cpio", "cpio.gz": "cpio.gz", "cpio.gzip": "cpio.gz",
 	"cpio.bz2": "cpio.bz2", "cpio.bzip2": "cpio.bz2",
 	"adpm": "adpm", "bpm": "bpm", "rpm": "rpm", "deb": "deb",
+	"arch": "arch", "pacman": "arch", "arch.zst": "arch.zst", "arch.xz": "arch.xz",
+	"pkg.tar.zst": "arch.zst", ".pkg.tar.zst": "arch.zst", "pkg.tar.xz": "arch.xz", ".pkg.tar.xz": "arch.xz",
 }
 
 func Formats() []string {
-	return []string{"rpm", "deb", "tgz", "bpm", "adpm", "cpio", "cpio.gz", "cpio.bz2"}
+	return []string{"rpm", "deb", "arch.xz", "arch.zst", "tgz", "bpm", "adpm", "cpio", "cpio.gz", "cpio.bz2"}
 }
 
 func normalize(s string) (string, error) {
@@ -61,6 +67,9 @@ func Convert(opts ConversionOptions) error {
 	outFmt, err := normalize(opts.OutPkg)
 	if err != nil {
 		return err
+	}
+	if outFmt == "arch" {
+		outFmt = "arch.zst"
 	}
 	input, err := filepath.Abs(opts.Input)
 	if err != nil {
@@ -90,6 +99,9 @@ func Convert(opts ConversionOptions) error {
 	if meta.Name == "" || meta.Version == "" {
 		inferNameVersion(input, &meta)
 	}
+	if strings.HasPrefix(outFmt, "arch.") && meta.Arch != nil {
+		meta.Name, meta.Version = meta.Arch.One("pkgname"), meta.Arch.One("pkgver")
+	}
 	if opts.Name != "" {
 		meta.Name = opts.Name
 	}
@@ -97,15 +109,34 @@ func Convert(opts ConversionOptions) error {
 		meta.Version = opts.Version
 	}
 	identity := regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+\-]*$`)
-	if !identity.MatchString(meta.Name) || !identity.MatchString(meta.Version) {
+	validName := identity.MatchString(meta.Name)
+	if strings.HasPrefix(outFmt, "arch.") {
+		validName = archpkg.NamePattern.MatchString(meta.Name)
+	}
+	versionIdentity := regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+:\-]*$`)
+	if !validName || !versionIdentity.MatchString(meta.Version) {
 		return fmt.Errorf("unsafe package name or version: %q %q (use --name/--version to override)", meta.Name, meta.Version)
 	}
+	if outFmt == "adpm" && meta.Arch != nil && !resolve.ValidVersion(meta.Version) {
+		return fmt.Errorf("Arch version %q is not supported by ADPM's resolver; use --version to supply an ADPM version (the original is preserved in arch_package)", meta.Version)
+	}
 	platform := opts.Architecture
+	if platform == "" && meta.Arch != nil {
+		arch := meta.Arch.One("arch")
+		if arch == "any" {
+			arch = strings.TrimPrefix(detectPlatform(), runtime.GOOS+"-")
+		}
+		platform = "linux-" + arch
+	}
 	if platform == "" {
 		platform = detectPlatform()
 	}
 	if !regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+\-]*$`).MatchString(platform) {
 		return fmt.Errorf("invalid target platform %q", platform)
+	}
+	meta.OutputArch = strings.TrimPrefix(platform, "linux-")
+	if meta.Arch != nil && opts.Architecture == "" {
+		meta.OutputArch = meta.Arch.One("arch")
 	}
 	if outFmt == "adpm" {
 		if err := prepareADPM(stage, &meta, platform); err != nil {
@@ -113,7 +144,7 @@ func Convert(opts ConversionOptions) error {
 		}
 	}
 	emitStage := stage
-	if outFmt == "rpm" || outFmt == "deb" || (outFmt == "tgz" && inFmt == "adpm") {
+	if outFmt == "rpm" || outFmt == "deb" || strings.HasPrefix(outFmt, "arch.") || (outFmt == "tgz" && inFmt == "adpm") {
 		emitStage, err = prepareNative(stage, platform)
 		if err != nil {
 			return err
@@ -125,6 +156,24 @@ func Convert(opts ConversionOptions) error {
 	output, err := outputPath(opts.Output, meta.Name, meta.Version, outFmt)
 	if err != nil {
 		return err
+	}
+	if strings.HasPrefix(outFmt, "arch.") {
+		// Arch names include architecture and a full version including pkgrel.
+		arch := strings.TrimPrefix(platform, "linux-")
+		if meta.Arch != nil && opts.Architecture == "" {
+			arch = meta.Arch.One("arch")
+		}
+		version := meta.Version
+		if !archpkg.VersionPattern.MatchString(version) {
+			version += "-1"
+		}
+		directoryOutput := opts.Output == "" || filepath.Ext(opts.Output) == ""
+		if info, err := os.Stat(opts.Output); err == nil && info.IsDir() {
+			directoryOutput = true
+		}
+		if directoryOutput {
+			output = filepath.Join(filepath.Dir(output), meta.Name+"-"+version+"-"+arch+archExtension(outFmt))
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(output), 0755); err != nil {
 		return err
@@ -152,6 +201,8 @@ func fileSHA256(path string) (string, error) {
 
 func extract(input, format, stage string, meta *metadata) error {
 	switch format {
+	case "arch", "arch.xz", "arch.zst":
+		return extractArch(input, stage, meta)
 	case "tgz", "bpm", "adpm", "cpio", "cpio.gz", "cpio.bz2":
 		if err := pkgarchive.ExtractAuto(input, stage); err != nil {
 			return err
@@ -238,6 +289,10 @@ func readADPMMetadata(stage string, meta *metadata) {
 	}
 	if existing.Provenance != nil {
 		meta.Provenance = existing.Provenance
+	}
+	meta.Arch = existing.Arch
+	if existing.Dependencies != nil {
+		meta.Dependencies = existing.Dependencies
 	}
 }
 
@@ -361,6 +416,14 @@ func prepareNative(stage, platform string) (string, error) {
 			os.RemoveAll(native)
 			return "", err
 		}
+		if metaBytes, err := os.ReadFile(filepath.Join(stage, "META.json")); err == nil {
+			var meta metadata
+			if json.Unmarshal(metaBytes, &meta) == nil && meta.Arch != nil {
+				// Converted Arch packages have a complete native payload;
+				// bin/lib are relocation mirrors, not additional native files.
+				return native, nil
+			}
+		}
 	}
 	for _, pair := range [][2]string{{"bin", "usr/bin"}, {"lib", "usr/lib"}} {
 		src := filepath.Join(stage, pair[0], platform)
@@ -375,7 +438,7 @@ func prepareNative(stage, platform string) (string, error) {
 }
 
 func outputPath(value, name, version, format string) (string, error) {
-	ext := map[string]string{"tgz": ".tgz", "bpm": ".bpm", "adpm": ".adpm", "cpio": ".cpio", "cpio.gz": ".cpio.gz", "cpio.bz2": ".cpio.bz2", "rpm": ".rpm", "deb": ".deb"}[format]
+	ext := map[string]string{"tgz": ".tgz", "bpm": ".bpm", "adpm": ".adpm", "cpio": ".cpio", "cpio.gz": ".cpio.gz", "cpio.bz2": ".cpio.bz2", "rpm": ".rpm", "deb": ".deb", "arch.xz": ".pkg.tar.xz", "arch.zst": ".pkg.tar.zst"}[format]
 	if value == "" {
 		value = "."
 	}
@@ -394,6 +457,8 @@ func outputPath(value, name, version, format string) (string, error) {
 
 func emit(stage, output, format string, meta metadata, platform string) error {
 	switch format {
+	case "arch.xz", "arch.zst":
+		return emitArch(stage, output, format, meta, platform)
 	case "tgz":
 		return pkgarchive.WriteTarGz(stage, output)
 	case "bpm":

@@ -7,7 +7,7 @@ import (
 
 var convertCmd = &cobra.Command{
 	Use:   "convert [input]",
-	Short: "Convert between RPM, DEB, TGZ, BPM, ADPM, and CPIO formats",
+	Short: "Convert between RPM, DEB, Arch, TGZ, BPM, ADPM, and CPIO formats",
 	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		inPkg, _ := cmd.Flags().GetString("inpkg")
@@ -41,9 +41,9 @@ var convertCmd = &cobra.Command{
 func init() {
 	rootCmd.AddCommand(convertCmd)
 
-	convertCmd.Flags().String("inpkg", "", "Input format: rpm, deb, tgz, bpm, adpm, cpio[.gz|.bz2]")
+	convertCmd.Flags().String("inpkg", "", "Input format: rpm, deb, arch, arch.xz, arch.zst, tgz, bpm, adpm, cpio[.gz|.bz2]")
 	convertCmd.Flags().String("input", "", "Path to the input package file")
-	convertCmd.Flags().String("outpkg", "", "Output format: rpm, deb, tgz, bpm, adpm, cpio[.gz|.bz2]")
+	convertCmd.Flags().String("outpkg", "", "Output format: rpm, deb, arch.xz, arch.zst (arch), tgz, bpm, adpm, cpio[.gz|.bz2]")
 	convertCmd.Flags().String("output", "dist", "Output directory or package filename")
 	convertCmd.Flags().String("name", "", "Override package name (optional)")
 	convertCmd.Flags().String("version", "", "Override package version (optional)")

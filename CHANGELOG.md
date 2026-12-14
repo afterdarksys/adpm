@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Arch `.pkg.tar.xz`/`.pkg.tar.zst` conversion with metadata and native install-script preservation
+- Native RPM and pacman snapshots, watch mode, update checks, configuration drift reports, and guarded vendor-config acceptance
+- Pacman-backed Starlark package operations with full-system upgrades and isolated update checks
 - Strict archive permission validation and `adpm permissions [package] --json --repair`, with installed mode/ownership/content baselines, guarded repair, and history events
 - Trusted database/destination checks, hard-link-safe file replacement, and validated rollback permission metadata
 - `adpm owns [path...]` reports which installed package owns a file
