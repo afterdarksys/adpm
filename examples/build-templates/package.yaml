@@ -1,0 +1,7 @@
+schema: 1
+kind: package
+extends: builtin:prebuilt
+values:
+  name: template-demo
+  version: '1.0.0'
+  source: payload

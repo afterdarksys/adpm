@@ -28,6 +28,7 @@ import (
 
 	"github.com/afterdarksys/adpm/internal/permissions"
 	"github.com/afterdarksys/adpm/internal/pkgarchive"
+	"github.com/afterdarksys/adpm/internal/resolve"
 	"github.com/afterdarksys/adpm/internal/security"
 	"github.com/afterdarksys/adpm/internal/sign"
 	"github.com/afterdarksys/adpm/internal/state"
@@ -56,6 +57,9 @@ type Options struct {
 	RepositoryHTTP *http.Client
 	Stdout         io.Writer
 	Stderr         io.Writer
+	// ExpectedPlan pins a fresh-root resolution to a previously reviewed package set.
+	// A non-nil empty slice requires an empty plan.
+	ExpectedPlan []resolve.Package
 }
 
 func (o Options) out() io.Writer {

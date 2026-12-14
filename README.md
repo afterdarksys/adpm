@@ -576,6 +576,17 @@ package.adpm (cpio.zst)
 
 ### Compiling from source
 
+Reusable package templates and system profiles can build packages and assemble a
+new root filesystem with pinned package locks. See [build templates](specs/build-templates.md)
+for inheritance, parameters, builtins, and a complete example.
+
+```sh
+adpm template list
+adpm build --template package.yaml --set version=1.2.0
+adpm system plan system.yaml --output system.lock.json
+adpm system build system.yaml --locked system.lock.json --output ./target-root
+```
+
 Use a build recipe to compile, test, stage, and package source:
 
 ```sh

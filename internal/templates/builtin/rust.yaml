@@ -1,0 +1,19 @@
+schema: 1
+kind: package
+parameters:
+  name: {required: true}
+  version: {required: true}
+  source: {default: .}
+recipe:
+  schema: 1
+  name: '${{ name }}'
+  version: '${{ version }}'
+  source:
+    path: '${{ source }}'
+  environment:
+    PACKAGE_NAME: '${{ name }}'
+  tools: [cargo]
+  steps:
+    build: 'cargo build --release --locked --target-dir "$BUILD_DIR" -j "$JOBS"'
+    check: 'cargo test --locked --target-dir "$BUILD_DIR" -j "$JOBS"'
+    install: 'mkdir -p "$DESTDIR$PREFIX/bin"; cp "$BUILD_DIR/release/$PACKAGE_NAME" "$DESTDIR$PREFIX/bin/"'

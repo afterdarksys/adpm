@@ -37,6 +37,8 @@
 - [x] Installed dependency version conflict detection
 
 ## Builder Improvements
+- [x] Reusable package/system templates with inheritance, parameters, previews, and locked root assembly
+- [ ] Bootable image output and package build-graph scheduling
 - [x] Automatic recursive dependency detection for ELF and Mach-O binaries
 - [x] RPATH/install-name rewriting for relocated Linux and macOS libraries
 - [x] Strip debug symbols option to reduce size

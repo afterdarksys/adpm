@@ -1,0 +1,17 @@
+schema: 1
+kind: package
+parameters:
+  name: {required: true}
+  version: {required: true}
+  source: {default: .}
+recipe:
+  schema: 1
+  name: '${{ name }}'
+  version: '${{ version }}'
+  source:
+    path: '${{ source }}'
+  environment:
+    PACKAGE_NAME: '${{ name }}'
+  steps:
+    build: 'true'
+    install: 'cp -R "$SOURCE_DIR/." "$DESTDIR/"'

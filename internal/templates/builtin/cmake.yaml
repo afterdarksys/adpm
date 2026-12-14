@@ -1,0 +1,20 @@
+schema: 1
+kind: package
+parameters:
+  name: {required: true}
+  version: {required: true}
+  source: {default: .}
+recipe:
+  schema: 1
+  name: '${{ name }}'
+  version: '${{ version }}'
+  source:
+    path: '${{ source }}'
+  environment:
+    PACKAGE_NAME: '${{ name }}'
+  tools: [cmake]
+  steps:
+    prepare: 'cmake -S "$SOURCE_DIR" -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX"'
+    build: 'cmake --build "$BUILD_DIR" --parallel "$JOBS"'
+    check: 'ctest --test-dir "$BUILD_DIR" --output-on-failure'
+    install: 'cmake --install "$BUILD_DIR"'

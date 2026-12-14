@@ -1,0 +1,19 @@
+schema: 1
+kind: package
+parameters:
+  name: {required: true}
+  version: {required: true}
+  source: {default: .}
+recipe:
+  schema: 1
+  name: '${{ name }}'
+  version: '${{ version }}'
+  source:
+    path: '${{ source }}'
+  environment:
+    PACKAGE_NAME: '${{ name }}'
+  tools: [python3]
+  steps:
+    build: 'python3 -m pip wheel --no-deps --no-build-isolation --wheel-dir "$BUILD_DIR" .'
+    check: 'python3 -m unittest discover'
+    install: 'python3 -m pip install --no-deps --no-index --no-compile --prefix "$PREFIX" --root "$DESTDIR" "$BUILD_DIR"/*.whl'

@@ -20,6 +20,30 @@ var buildCmd = &cobra.Command{
 		name, _ := cmd.Flags().GetString("name")
 		version, _ := cmd.Flags().GetString("version")
 		recipe, _ := cmd.Flags().GetString("recipe")
+		templatePath, _ := cmd.Flags().GetString("template")
+		if templatePath != "" {
+			if recipe != "" {
+				return fmt.Errorf("--template and --recipe are mutually exclusive")
+			}
+			r, err := resolveTemplate(cmd, templatePath)
+			if err != nil {
+				return err
+			}
+			locked, _ := cmd.Flags().GetString("locked")
+			if locked != "" {
+				if err := r.CheckLock(locked); err != nil {
+					return err
+				}
+			}
+			path, cleanup, err := recipeFile(r)
+			if err != nil {
+				return err
+			}
+			defer cleanup()
+			recipe = path
+		} else if cmd.Flags().Changed("set") || cmd.Flags().Changed("locked") {
+			return fmt.Errorf("--set and --locked require --template")
+		}
 		if recipe == "" && (name == "" || version == "") {
 			return fmt.Errorf("--name and --version are required")
 		}
@@ -102,6 +126,9 @@ var buildCmd = &cobra.Command{
 
 func init() {
 	rootCmd.AddCommand(buildCmd)
+	buildCmd.Flags().String("template", "", "Build from a reusable package template")
+	buildCmd.Flags().StringArray("set", nil, "Template parameter NAME=VALUE (repeatable)")
+	buildCmd.Flags().String("locked", "", "Require an unchanged template lock")
 	buildCmd.Args = cobra.NoArgs
 	buildCmd.Flags().String("recipe", "", "Compile and stage source using a YAML build recipe (runs commands on the host)")
 	buildCmd.Flags().String("work-dir", "", "Parent directory for a fresh recipe workspace (default: system temporary directory)")

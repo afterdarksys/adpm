@@ -1,0 +1,13 @@
+schema: 1
+kind: system
+extends: builtin:base-system
+values:
+  name: demo-system
+  platform: linux-x86_64
+system:
+  repositories: [../../dist/templates]
+  packages: [template-demo=1.0.0]
+  files:
+    - path: etc/hostname
+      content: "demo-system\n"
+      mode: 0644

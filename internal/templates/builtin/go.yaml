@@ -1,0 +1,19 @@
+schema: 1
+kind: package
+parameters:
+  name: {required: true}
+  version: {required: true}
+  source: {default: .}
+recipe:
+  schema: 1
+  name: '${{ name }}'
+  version: '${{ version }}'
+  source:
+    path: '${{ source }}'
+  environment:
+    PACKAGE_NAME: '${{ name }}'
+  tools: [go]
+  steps:
+    build: 'go build -o "$BUILD_DIR/$PACKAGE_NAME" .'
+    check: 'go test ./...'
+    install: 'mkdir -p "$DESTDIR$PREFIX/bin"; cp "$BUILD_DIR/$PACKAGE_NAME" "$DESTDIR$PREFIX/bin/"'

@@ -123,6 +123,14 @@ func (o Options) ResolveInstall(requests, catalogs []string, planOnly bool) erro
 	if err != nil {
 		return err
 	}
+	if o.ExpectedPlan != nil {
+		// Compare canonical JSON so nil/empty optional fields normalize identically.
+		actual, _ := json.Marshal(plan)
+		expected, _ := json.Marshal(o.ExpectedPlan)
+		if string(actual) != string(expected) {
+			return fmt.Errorf("resolved package set differs from system lock; regenerate the lock explicitly")
+		}
+	}
 	selected := map[string]bool{}
 	for _, p := range plan {
 		selected[p.Name] = true
