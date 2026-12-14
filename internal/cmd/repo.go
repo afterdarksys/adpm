@@ -58,8 +58,17 @@ var generateRepoCmd = &cobra.Command{
 		}
 
 		repoName, _ := cmd.Flags().GetString("name")
-		sign, _ := cmd.Flags().GetBool("sign")
+		signIndex, _ := cmd.Flags().GetBool("sign")
 		key, _ := cmd.Flags().GetString("key")
+		expires, err := signingExpiry(cmd)
+		if err != nil {
+			fmt.Fprintln(cmd.ErrOrStderr(), err)
+			os.Exit(1)
+		}
+		if !expires.IsZero() && !signIndex {
+			fmt.Fprintln(cmd.ErrOrStderr(), "--expires requires --sign")
+			os.Exit(1)
+		}
 
 		fmt.Printf("Scanning directory for ADPM packages: %s\n", targetDir)
 
@@ -117,32 +126,34 @@ var generateRepoCmd = &cobra.Command{
 
 		fmt.Printf("✓ Created repository catalog: %s\n", indexPath)
 
-		if sign {
-			fmt.Println("Signing index.json with GPG...")
-
-			// Remove old signature if it exists
-			sigPath := indexPath + ".asc"
-			os.Remove(sigPath)
-
-			gpgArgs := []string{"gpg", "--detach-sign", "--armor"}
-			if key != "" {
-				gpgArgs = append(gpgArgs, "--default-key", key)
+		if signIndex {
+			if err := signCatalog(indexPath, key, expires); err != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Catalog signing failed: %v\n", err)
+				os.Exit(1)
 			}
-			gpgArgs = append(gpgArgs, indexPath)
-
-			gpgCmd := exec.Command(gpgArgs[0], gpgArgs[1:]...)
-			gpgCmd.Stdout = os.Stdout
-			gpgCmd.Stderr = os.Stderr
-
-			if err := gpgCmd.Run(); err != nil {
-				fmt.Printf("Warning: Failed to sign index.json. Is GPG configured?\n")
-			} else {
-				fmt.Printf("✓ Created cryptographic signature: %s\n", sigPath)
-			}
+			fmt.Println("✓ Signed repository catalog")
 		}
 
 		fmt.Println("Repository generation complete!")
 	},
+}
+
+func signCatalog(indexPath, key string, expires time.Time) error {
+	info, err := os.Stat(key)
+	if (err == nil && info.Mode().IsRegular()) || strings.ContainsAny(key, "/\\") || strings.HasSuffix(key, ".json") {
+		return sign.Sign(indexPath, key, "", expires)
+	}
+	if !expires.IsZero() {
+		return fmt.Errorf("catalog expiry requires an Ed25519 private key file")
+	}
+	args := []string{"--batch", "--yes", "--detach-sign", "--armor"}
+	if key != "" {
+		args = append(args, "--default-key", key)
+	}
+	args = append(args, indexPath)
+	command := exec.Command("gpg", args...)
+	command.Stdout, command.Stderr = os.Stdout, os.Stderr
+	return command.Run()
 }
 
 func processPackage(archivePath string) *PackageEntry {
@@ -322,8 +333,9 @@ func init() {
 	repoCmd.AddCommand(searchRepoCmd)
 
 	generateRepoCmd.Flags().String("name", "Local ADPM Repository", "Display name for the repository index")
-	generateRepoCmd.Flags().Bool("sign", false, "Sign the resulting index.json with GPG")
-	generateRepoCmd.Flags().String("key", "", "GPG Key ID to sign index with")
+	generateRepoCmd.Flags().Bool("sign", false, "Sign index.json with an Ed25519 key file or GPG key ID")
+	generateRepoCmd.Flags().String("key", "", "Ed25519 private key file or GPG key ID")
+	generateRepoCmd.Flags().String("expires", "", "UTC RFC3339 signature expiry (required for remote catalogs)")
 
 	searchRepoCmd.Flags().String("name", "", "Filter by package name (case-insensitive substring match)")
 	searchRepoCmd.Flags().String("version", "", "Filter by exact version")

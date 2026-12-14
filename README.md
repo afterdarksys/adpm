@@ -6,8 +6,13 @@ ADPM - After Dark Systems Package Manager
 A lightweight package manager for bundling complex dependencies (especially C libraries) with Python projects.
 
 For distro bootstrapping, the Go CLI also resolves binary package dependencies from
-local catalogs and installs the selected set transactionally into a target root.
+local or authenticated HTTPS catalogs and installs the selected set transactionally into a target root.
 See [dependency resolution](specs/dependency-resolution.md) for usage and current limits.
+See [remote repositories](specs/remote-repositories.md) for catalog signing,
+HTTPS downloads, verified caching, and offline installs.
+
+See the [platform build guide](specs/platform-builds.md) for Linux/macOS setup
+and the [troubleshooting guide](specs/troubleshooting.md) for common failures.
 
 The public executable is `adpm` and every operation follows `adpm <command> [options]`.
 
@@ -421,6 +426,9 @@ never disable package verification, dependency, platform, or ownership safety
 checks.
 
 `repositories` is where `adpm update` looks for an `index.json` catalog.
+Resolved installs can select the same entries with `adpm install NAME --repo @NAME`.
+Remote installs require expiring Ed25519 catalog signatures; `adpm update` remains
+a separate version-reporting path and does not authenticate those signatures.
 `trusted_key_dir` adds Ed25519 public keys. `/etc/adpm/keys` and
 `~/.adpm/keys` are always part of the user trust set. `defaults` sets flag
 values for a command (`install.verify`, `sign.key`) unless the flag is passed

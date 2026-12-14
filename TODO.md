@@ -7,7 +7,11 @@
 - [x] Multi-package install plans and recoverable managed-file transactions
 - [x] Persist dependency metadata and protect dependents during lifecycle operations
 - [x] Declare build-only requirements separately from runtime requirements
-- [ ] Remote artifact fetching and authenticated repository catalogs
+- [x] [Remote artifact fetching and authenticated repository catalogs](specs/remote-repositories.md)
+  - [x] HTTPS installs with expiring trusted Ed25519 catalogs and bounded downloads
+  - [x] Atomic SHA-256 archive cache, explicit offline reuse, and pre-install integrity checks
+  - [x] Configured repository selection with `--repo @name` and Ed25519 catalog signing
+  - [x] Tests for tampering, interrupted downloads, redirects, cache integrity, and offline dependency installs
 - [ ] Replayable lockfiles and historical system rollback
 - [ ] Build scheduling and compiler bootstrap stages
 - [ ] Automatic ELF ABI/provider and interpreter dependency metadata
@@ -22,6 +26,8 @@
 - [x] File ownership query (`adpm owns`), equivalent to `rpm -qf`
 
 ## Repository & Distribution
+- [ ] Per-repository signing-key scopes and monotonic catalog replay protection
+- [ ] Authenticate `adpm update` catalogs using the remote install trust/cache policy
 - [ ] Central package repository
 - [ ] Auto-build farm for all supported platforms
 - [x] Package search and discovery tools for local catalogs
@@ -48,8 +54,8 @@
 ## Documentation
 - [ ] Complete API documentation
 - [ ] More real-world examples
-- [ ] Troubleshooting guide
-- [ ] Platform-specific build guides
+- [x] [Troubleshooting guide](specs/troubleshooting.md)
+- [x] [Platform-specific build guides](specs/platform-builds.md)
 
 ## Testing
 - [x] Unit tests for builder

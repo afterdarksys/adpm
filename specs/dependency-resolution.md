@@ -1,6 +1,6 @@
 # Binary package dependency resolution
 
-ADPM can bootstrap a target filesystem from a local binary repository, resolve
+ADPM can bootstrap a target filesystem from a local or authenticated HTTPS binary repository, resolve
 transitive runtime requirements, and install the selected set in one recoverable
 transaction. The host runs ADPM and decompressors; an empty target needs no shell
 or Python unless its package hooks explicitly require them.
@@ -20,15 +20,19 @@ adpm install shell --repo repo --root rootfs --platform linux-x86_64 --plan
 adpm install shell --repo repo --root rootfs --platform linux-x86_64
 ```
 
-`--repo` accepts a local repository directory or index.json and is repeatable.
+`--repo` accepts a local repository directory or index.json, an HTTPS repository,
+or `@name` from configured repositories, and is repeatable. Remote catalogs require
+an expiring trusted Ed25519 signature. See [remote repositories](remote-repositories.md)
+for publishing, trust, caching, and `--offline` use.
 Package requests accept `NAME`, `NAME=VERSION`, or `NAME@CONSTRAINT`. Multiple
 requests are solved together. Direct `adpm install file.adpm` remains available;
 it validates the final installed system but does not fetch missing dependencies.
 
 `--plan` outputs the selected system as JSON, including retained installed
-packages and the archive path and SHA-256 of new candidates. It does not install
+packages and the archive path/URL and SHA-256 of new candidates. It does not install
 payload files or execute hooks. It can create the ledger directory and initialize
-or rebase target-root bookkeeping. The JSON is a review artifact, not a replayable
+or rebase target-root bookkeeping, and fetch/cache authenticated remote catalogs.
+It does not download remote archives. The JSON is a review artifact, not a replayable
 lockfile. Use exact version requests to pin selections.
 
 ## Metadata
@@ -79,8 +83,10 @@ and rejected. Prereleases are eligible when they satisfy the written constraints
   limit; this initial solver is not yet benchmarked for a full distro catalog.
 - All selected archives are staged and checked against catalog SHA-256 values.
   Their dependency metadata must match the catalog. Existing signature options
-  (`--verify`, `--verify-required`) also apply. Catalog hashes establish consistency,
-  not publisher authenticity; use trusted signed packages when required.
+  (`--verify`, `--verify-required`) also apply; remote selections require Ed25519
+  package signatures when either flag is set. Local unsigned catalog hashes establish
+  consistency, not publisher authenticity. Remote catalog signatures authenticate
+  their hashes before downloads are used.
 - Platform compatibility, hooks, file ownership and collisions are checked before
   payload mutation. File transfers between package owners are deliberately refused.
 - One installer lock and recovery journal cover the selected package set. Failure
@@ -98,7 +104,7 @@ metadata before relying on complete reverse-dependency protection.
 
 ## Remaining distro work
 
-- Remote repository fetching, authenticated catalog policy, and download cache.
+- Per-repository signing-key scopes and monotonic catalog replay protection.
 - Replayable lockfiles and historical whole-system rollback.
 - Build graph scheduling, isolated build roots, and compiler bootstrap stages.
 - Automatic ELF SONAME/interpreter requirements and provider generation.

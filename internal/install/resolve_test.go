@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/afterdarksys/adpm/internal/sign"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,6 +46,124 @@ func catalogWith(t *testing.T, archives ...string) string {
 		t.Fatal(err)
 	}
 	return dir
+}
+
+func signedRemoteCatalog(t *testing.T, repo string) (string, []string) {
+	t.Helper()
+	key, err := sign.Generate("remote integration")
+	if err != nil {
+		t.Fatal(err)
+	}
+	private, trust := filepath.Join(t.TempDir(), "key.json"), t.TempDir()
+	if err := sign.WritePrivate(private, key); err != nil {
+		t.Fatal(err)
+	}
+	if err := sign.WritePublic(filepath.Join(trust, "key.pub"), key); err != nil {
+		t.Fatal(err)
+	}
+	if err := sign.Sign(filepath.Join(repo, "index.json"), private, "", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	return private, []string{trust}
+}
+
+func TestRemoteResolvedInstallAndOfflineReplay(t *testing.T) {
+	platform, _ := Platform()
+	repo := catalogWith(t,
+		archiveWith(t, "base", "1", platform, "base", "base", nil),
+		archiveWith(t, "app", "1", platform, "app", "app", needs("base", ">=1")),
+	)
+	private, trust := signedRemoteCatalog(t, repo)
+	for _, name := range []string{"0.adpm", "1.adpm"} {
+		if err := sign.Sign(filepath.Join(repo, name), private, "", time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server := httptest.NewTLSServer(http.FileServer(http.Dir(repo)))
+	defer server.Close()
+	var output bytes.Buffer
+	opts := Options{DB: t.TempDir(), Prefix: t.TempDir(), TrustDirs: trust, RepositoryHTTP: server.Client(), Stdout: &output, VerifyRequired: true}
+	if err := opts.ResolveInstall([]string{"app"}, []string{server.URL}, true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output.String(), server.URL) {
+		t.Fatal("plan lacks artifact URL")
+	}
+	files, _ := filepath.Glob(filepath.Join(opts.DB, "repository-cache", "*.adpm"))
+	if len(files) != 0 {
+		t.Fatal("plan downloaded payload")
+	}
+	if err := opts.ResolveInstall([]string{"app"}, []string{server.URL}, false); err != nil {
+		t.Fatal(err)
+	}
+	record, err := state.ReadInstalled(opts.DB, "app")
+	if err != nil || record["archive_path"] != server.URL+"/1.adpm" {
+		t.Fatalf("remote provenance: %v %v", record, err)
+	}
+	if err := opts.Uninstall("app"); err != nil {
+		t.Fatal(err)
+	}
+	if err := opts.Uninstall("base"); err != nil {
+		t.Fatal(err)
+	}
+	server.Close()
+	opts.Offline = true
+	if err := opts.ResolveInstall([]string{"app"}, []string{server.URL}, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"app", "base"} {
+		if _, err := os.Stat(filepath.Join(opts.Prefix, "bin", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestRemoteResolvedPreflightFailureDoesNotInstall(t *testing.T) {
+	platform, _ := Platform()
+	for _, kind := range []string{"tampered", "untrusted", "missing-package-signature", "metadata", "traversal"} {
+		t.Run(kind, func(t *testing.T) {
+			repo := catalogWith(t,
+				archiveWith(t, "base", "1", platform, "base", "base", nil),
+				archiveWith(t, "app", "1", platform, "app", "app", needs("base", ">=1")),
+			)
+			private, trust := signedRemoteCatalog(t, repo)
+			switch kind {
+			case "tampered":
+				os.WriteFile(filepath.Join(repo, "1.adpm"), []byte("bad"), 0600)
+			case "untrusted":
+				trust = []string{}
+			case "metadata", "traversal":
+				index := filepath.Join(repo, "index.json")
+				data, err := os.ReadFile(index)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if kind == "metadata" {
+					data = bytes.ReplaceAll(data, []byte(`"version":"1"`), []byte(`"version":"2"`))
+				} else {
+					data = bytes.ReplaceAll(data, []byte(`"1.adpm"`), []byte(`"../1.adpm"`))
+				}
+				if err := os.WriteFile(index, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := sign.Sign(index, private, "", time.Now().Add(time.Hour)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			server := httptest.NewTLSServer(http.FileServer(http.Dir(repo)))
+			defer server.Close()
+			opts := Options{DB: t.TempDir(), Prefix: t.TempDir(), TrustDirs: trust, RepositoryHTTP: server.Client(), VerifyRequired: kind == "missing-package-signature"}
+			if err := opts.ResolveInstall([]string{"app"}, []string{server.URL}, false); err == nil {
+				t.Fatal("accepted bad remote plan")
+			}
+			if records, err := state.ListInstalled(opts.DB); err != nil || len(records) != 0 {
+				t.Fatalf("modified ledger: %v %v", records, err)
+			}
+			if _, err := os.Stat(filepath.Join(opts.Prefix, "bin", "base")); !os.IsNotExist(err) {
+				t.Fatal("partially installed base")
+			}
+		})
+	}
 }
 func needs(name, c string) map[string]any {
 	return map[string]any{"dependencies": map[string]any{name: map[string]any{"type": "adpm", "version": c}}}

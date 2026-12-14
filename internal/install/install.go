@@ -9,12 +9,14 @@
 package install
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -43,6 +45,9 @@ type Options struct {
 	Verify         bool
 	VerifyRequired bool
 	TrustDirs      []string
+	Offline        bool
+	Context        context.Context
+	RepositoryHTTP *http.Client
 	Stdout         io.Writer
 	Stderr         io.Writer
 }
@@ -419,9 +424,11 @@ func (o Options) applyAndRecord(db, prefix, root, archive, platform string, meta
 	if len(sourceArchive) > 0 {
 		origin = sourceArchive[0]
 	}
-	absArchive, err := filepath.Abs(origin)
-	if err != nil {
-		absArchive = origin
+	absArchive := origin
+	if !strings.HasPrefix(origin, "https://") {
+		if absolute, err := filepath.Abs(origin); err == nil {
+			absArchive = absolute
+		}
 	}
 	record := map[string]any{
 		"name":               name,

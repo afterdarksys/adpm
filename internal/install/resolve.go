@@ -1,6 +1,7 @@
 package install
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -12,12 +13,13 @@ import (
 
 	"github.com/afterdarksys/adpm/internal/build"
 	"github.com/afterdarksys/adpm/internal/pkgarchive"
+	"github.com/afterdarksys/adpm/internal/repository"
 	"github.com/afterdarksys/adpm/internal/resolve"
 	"github.com/afterdarksys/adpm/internal/sign"
 	"github.com/afterdarksys/adpm/internal/state"
 )
 
-// ResolveInstall resolves local catalogs and applies one recoverable transaction.
+// ResolveInstall resolves local or authenticated remote catalogs and applies one recoverable transaction.
 // With planOnly it prints a JSON plan and does not install package files.
 func (o Options) ResolveInstall(requests, catalogs []string, planOnly bool) error {
 	db, prefix, err := o.paths()
@@ -39,32 +41,19 @@ func (o Options) ResolveInstall(requests, catalogs []string, planOnly bool) erro
 	if err != nil {
 		return err
 	}
+	ctx := o.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	trust, err := o.trustDirs()
+	if err != nil {
+		return err
+	}
+	remote := repository.Client{CacheDir: filepath.Join(db, "repository-cache"), TrustDirs: trust, Offline: o.Offline, HTTP: o.RepositoryHTTP}
 	for _, catalog := range catalogs {
-		path, err := filepath.Abs(catalog)
+		path, data, err := readCatalog(ctx, remote, catalog)
 		if err != nil {
 			return err
-		}
-		info, err := os.Stat(path)
-		if err != nil {
-			return err
-		}
-		if info.IsDir() {
-			path = filepath.Join(path, "index.json")
-		}
-		f, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		data, err := io.ReadAll(io.LimitReader(f, (8<<20)+1))
-		closeErr := f.Close()
-		if err != nil {
-			return err
-		}
-		if closeErr != nil {
-			return closeErr
-		}
-		if len(data) > 8<<20 {
-			return fmt.Errorf("catalog exceeds 8 MiB")
 		}
 		var index struct {
 			Packages []struct {
@@ -76,6 +65,9 @@ func (o Options) ResolveInstall(requests, catalogs []string, planOnly bool) erro
 		}
 		if err := json.Unmarshal(data, &index); err != nil {
 			return err
+		}
+		if len(index.Packages) > 10000 {
+			return fmt.Errorf("catalog exceeds 10000 packages")
 		}
 		for _, entry := range index.Packages {
 			p, err := resolve.FromMetadata(entry.Metadata)
@@ -95,17 +87,9 @@ func (o Options) ResolveInstall(requests, catalogs []string, planOnly bool) erro
 			if entry.DistPath == "" || filepath.IsAbs(entry.DistPath) {
 				return fmt.Errorf("catalog archive must be a relative path")
 			}
-			archive, err := filepath.EvalSymlinks(filepath.Join(filepath.Dir(path), entry.DistPath))
+			archive, err := catalogArchive(path, entry.DistPath)
 			if err != nil {
 				return err
-			}
-			base, err := filepath.EvalSymlinks(filepath.Dir(path))
-			if err != nil {
-				return err
-			}
-			rel, err := filepath.Rel(base, archive)
-			if err != nil || escapes(rel) {
-				return fmt.Errorf("catalog archive escapes repository")
 			}
 			digest, err := hex.DecodeString(entry.SHA256)
 			if err != nil || len(digest) != 32 {
@@ -151,6 +135,9 @@ func (o Options) ResolveInstall(requests, catalogs []string, planOnly bool) erro
 	var paths []string
 	owners := map[string]string{}
 	for i, p := range plan {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if p.Installed {
 			continue
 		}
@@ -159,7 +146,20 @@ func (o Options) ResolveInstall(requests, catalogs []string, planOnly bool) erro
 			return err
 		}
 		archive := filepath.Join(dir, "package.adpm")
-		if err := copyFile(p.Archive, archive, 0600); err != nil {
+		source := p.Archive
+		isRemote := repository.IsRemote(source)
+		if isRemote {
+			source, err = remote.Artifact(ctx, p.Archive, p.SHA256)
+			if err != nil {
+				return err
+			}
+			if o.Verify || o.VerifyRequired {
+				if err := remote.VerifyArtifact(ctx, p.Archive, source); err != nil {
+					return err
+				}
+			}
+		}
+		if err := copyFile(source, archive, 0600); err != nil {
 			return err
 		}
 		sum, err := fileSHA256(archive)
@@ -169,7 +169,7 @@ func (o Options) ResolveInstall(requests, catalogs []string, planOnly bool) erro
 		if sum != p.SHA256 {
 			return fmt.Errorf("catalog checksum mismatch for %s", p.Name)
 		}
-		if o.Verify || o.VerifyRequired {
+		if !isRemote && (o.Verify || o.VerifyRequired) {
 			for _, suffix := range []string{sign.SigSuffix, ".asc", ".sha256"} {
 				src := p.Archive + suffix
 				if _, err := os.Stat(src); err == nil {
@@ -254,6 +254,9 @@ func (o Options) ResolveInstall(requests, catalogs []string, planOnly bool) erro
 		fmt.Fprintln(o.out(), "All requested dependencies are already satisfied.")
 		return nil
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return o.transaction(db, prefix, "dependency-plan", "1", nil, nil, func() error {
 		for _, item := range pending {
 			action := "install"
@@ -276,4 +279,65 @@ func (o Options) ResolveInstall(requests, catalogs []string, planOnly bool) erro
 		}
 		return nil
 	}, paths...)
+}
+
+func readCatalog(ctx context.Context, client repository.Client, source string) (string, []byte, error) {
+	if repository.IsRemote(source) {
+		index, err := repository.IndexURL(source)
+		if err != nil {
+			return "", nil, err
+		}
+		data, err := client.Catalog(ctx, index)
+		return index, data, err
+	}
+	path, err := filepath.Abs(source)
+	if err != nil {
+		return "", nil, err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", nil, err
+	}
+	if info.IsDir() {
+		path = filepath.Join(path, "index.json")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", nil, err
+	}
+	defer f.Close()
+	info, err = f.Stat()
+	if err != nil {
+		return "", nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return "", nil, fmt.Errorf("catalog must be a regular file")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, repository.MaxCatalog+1))
+	if err != nil {
+		return "", nil, err
+	}
+	if len(data) > repository.MaxCatalog {
+		return "", nil, fmt.Errorf("catalog exceeds 8 MiB")
+	}
+	return path, data, nil
+}
+
+func catalogArchive(index, name string) (string, error) {
+	if repository.IsRemote(index) {
+		return repository.ArtifactURL(index, name)
+	}
+	archive, err := filepath.EvalSymlinks(filepath.Join(filepath.Dir(index), name))
+	if err != nil {
+		return "", err
+	}
+	base, err := filepath.EvalSymlinks(filepath.Dir(index))
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(base, archive)
+	if err != nil || escapes(rel) {
+		return "", fmt.Errorf("catalog archive escapes repository")
+	}
+	return archive, nil
 }

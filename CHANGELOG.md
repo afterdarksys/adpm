@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Authenticated HTTPS repository installs with expiring Ed25519 catalogs, SHA-256 archive caching, explicit offline reuse, and configured `--repo @name` selection
+- Ed25519 catalog signing through `repo generate --sign --key FILE --expires UTC`
+- Remote dependency-install tests covering authentication, tampering, interrupted downloads, unsafe redirects, and offline cache reuse
+- Linux/macOS build and troubleshooting guides
 - Arch `.pkg.tar.xz`/`.pkg.tar.zst` conversion with metadata and native install-script preservation
 - Native RPM and pacman snapshots, watch mode, update checks, configuration drift reports, and guarded vendor-config acceptance
 - Pacman-backed Starlark package operations with full-system upgrades and isolated update checks
