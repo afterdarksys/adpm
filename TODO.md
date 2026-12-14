@@ -13,7 +13,8 @@
   - [x] Configured repository selection with `--repo @name` and Ed25519 catalog signing
   - [x] Tests for tampering, interrupted downloads, redirects, cache integrity, and offline dependency installs
 - [ ] Replayable lockfiles and historical system rollback
-- [ ] Build scheduling and compiler bootstrap stages
+- [x] Recipe-driven source compilation, checks, staging, logs, and source fingerprints
+- [ ] Isolated builders, build scheduling, and compiler bootstrap stages
 - [x] Optional ELF SONAME/provider and interpreter dependency metadata
 - [ ] ELF symbol-version constraints and complete loader/ABI validation
 - [x] Runtime-cycle unpack/configure phases and explicit version-scoped replacements

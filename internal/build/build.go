@@ -30,6 +30,7 @@ import (
 
 // Options are the adpm build flags.
 type Options struct {
+	RecipeProvenance                                map[string]any
 	Advisory                                        advisory.Identity
 	NoHooks                                         bool
 	ConfigFiles                                     []string
@@ -252,6 +253,9 @@ func Build(opts Options) (Result, error) {
 	provenance, err := BuildProvenance(opts.Binaries, opts.Libraries, opts.SourceDir, opts.SourceURL, opts.SourceRef)
 	if err != nil {
 		return Result{}, err
+	}
+	if opts.RecipeProvenance != nil {
+		provenance["recipe"] = opts.RecipeProvenance
 	}
 	dependencies := map[string]any{}
 	for _, dependency := range opts.Dependencies {

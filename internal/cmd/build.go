@@ -2,8 +2,13 @@ package cmd
 
 import (
 	"fmt"
-	"github.com/afterdarksys/adpm/internal/advisory"
+	"os"
+	"os/signal"
+	"runtime"
+	"syscall"
+	"time"
 
+	"github.com/afterdarksys/adpm/internal/advisory"
 	"github.com/afterdarksys/adpm/internal/build"
 	"github.com/spf13/cobra"
 )
@@ -14,7 +19,8 @@ var buildCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		name, _ := cmd.Flags().GetString("name")
 		version, _ := cmd.Flags().GetString("version")
-		if name == "" || version == "" {
+		recipe, _ := cmd.Flags().GetString("recipe")
+		if recipe == "" && (name == "" || version == "") {
 			return fmt.Errorf("--name and --version are required")
 		}
 		out, _ := cmd.Flags().GetString("output")
@@ -62,7 +68,8 @@ var buildCmd = &cobra.Command{
 		provides, _ := cmd.Flags().GetStringArray("provides")
 		replaces, _ := cmd.Flags().GetStringArray("replaces")
 		conflicts, _ := cmd.Flags().GetStringArray("conflicts")
-		_, err = build.Build(build.Options{
+		opts := build.Options{
+			Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr(),
 			Advisory: identity, NoHooks: noHooks, ConfigFiles: configFiles, ELFDependencies: elfDeps,
 			BuildDependencies: buildDependencies, Provides: provides, Conflicts: conflicts, Replaces: replaces,
 			Payload: payload, Name: name, Version: version, Output: out, Platform: platform, Compress: compress,
@@ -72,13 +79,35 @@ var buildCmd = &cobra.Command{
 			Key:       key,
 			SourceDir: sourceDir, SourceURL: sourceURL, SourceRef: sourceRef,
 			Binaries: binaries, Libraries: libraries, Python: pythonPkgs, Dependencies: dependencies,
-		})
+		}
+		if recipe != "" {
+			work, _ := cmd.Flags().GetString("work-dir")
+			keep, _ := cmd.Flags().GetBool("keep-work")
+			timeout, _ := cmd.Flags().GetDuration("build-timeout")
+			jobs, _ := cmd.Flags().GetInt("jobs")
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			_, err = build.BuildRecipe(ctx, recipe, build.RecipeOptions{Package: opts, WorkDir: work, KeepWork: keep, Timeout: timeout, Jobs: jobs})
+		} else {
+			for _, flag := range []string{"work-dir", "keep-work", "build-timeout", "jobs"} {
+				if cmd.Flags().Changed(flag) {
+					return fmt.Errorf("--%s requires --recipe", flag)
+				}
+			}
+			_, err = build.Build(opts)
+		}
 		return err
 	},
 }
 
 func init() {
 	rootCmd.AddCommand(buildCmd)
+	buildCmd.Args = cobra.NoArgs
+	buildCmd.Flags().String("recipe", "", "Compile and stage source using a YAML build recipe (runs commands on the host)")
+	buildCmd.Flags().String("work-dir", "", "Parent directory for a fresh recipe workspace (default: system temporary directory)")
+	buildCmd.Flags().Bool("keep-work", false, "Retain recipe workspace for debugging")
+	buildCmd.Flags().Duration("build-timeout", time.Hour, "Recipe download/phase timeout")
+	buildCmd.Flags().Int("jobs", runtime.NumCPU(), "Parallel job count exposed as JOBS to recipe commands")
 	buildCmd.Flags().String("advisory-ecosystem", "", "Exact OSV ecosystem, including distribution release when applicable")
 	buildCmd.Flags().String("advisory-name", "", "Upstream advisory package name (defaults to package name with ecosystem)")
 	buildCmd.Flags().String("advisory-version", "", "Exact upstream advisory version (defaults to package version with ecosystem)")

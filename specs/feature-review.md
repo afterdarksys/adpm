@@ -62,6 +62,9 @@ Implementation: `internal/cmd/rpm.go`, `internal/cmd/pacman.go`,
 ## Features present
 
 - Package build, inspection, validation, format conversion, and platform merging.
+- Source-build recipes with host prepare/build/check/install phases, checksum-pinned
+  archives, staged payloads, retained logs, and checked build requirements. See
+  [source builds](source-builds.md); isolated builders remain future work.
 - Dependency resolution, signed remote catalogs, archive hashes, explicit offline
   operation, scoped repository trust, and catalog replay protection.
 - Recoverable install/remove/upgrade/rollback, file ownership tracking, and

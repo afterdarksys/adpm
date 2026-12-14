@@ -574,6 +574,21 @@ package.adpm (cpio.zst)
 
 ## Quick Start
 
+### Compiling from source
+
+Use a build recipe to compile, test, stage, and package source:
+
+```sh
+adpm build --recipe examples/source-build/package.yaml --compress gzip
+adpm build --recipe package.yaml --jobs 4 --build-timeout 30m --keep-work
+```
+
+Recipes run `prepare`, `build`, `check`, and `install` phases on the build host.
+Only the managed `DESTDIR` tree becomes the package payload. Source archives
+require SHA-256 checksums; logs survive failures, and successful packages record
+source/recipe fingerprints. See [source builds](specs/source-builds.md) for the
+recipe schema, dependency checks, host-execution limits, and a complete example.
+
 ### Building a Package
 
 ```bash

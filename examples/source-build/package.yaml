@@ -1,0 +1,16 @@
+schema: 1
+name: hello-source
+version: "1.0.0"
+source:
+  path: src
+prefix: /usr
+tools: [cc, make]
+steps:
+  prepare: |
+    test -f hello.c
+  build: |
+    make -j"$JOBS" BUILD_DIR="$BUILD_DIR"
+  check: |
+    make BUILD_DIR="$BUILD_DIR" check
+  install: |
+    make BUILD_DIR="$BUILD_DIR" DESTDIR="$DESTDIR" PREFIX="$PREFIX" install
